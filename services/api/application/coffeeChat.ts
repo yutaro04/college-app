@@ -5,6 +5,7 @@ import {
   type CoffeeChatRequestStatus,
   type CoffeeChatRequestView,
 } from '../domain/coffeeChatRequest'
+import type { Notifier } from '../domain/notification'
 import type { ResidentRepository } from '../domain/resident'
 import { UseCaseError } from './errors'
 
@@ -24,7 +25,7 @@ export async function listCoffeeChatRequests(
 }
 
 export async function requestCoffeeChat(
-  deps: { requests: CoffeeChatRequestRepository; residents: ResidentRepository },
+  deps: { requests: CoffeeChatRequestRepository; residents: ResidentRepository; notifier: Notifier },
   residentId: string,
   body: { recipientId?: unknown; message?: unknown }
 ): Promise<CoffeeChatRequestView> {
@@ -45,12 +46,19 @@ export async function requestCoffeeChat(
     if (e instanceof Error && e.message.includes('UNIQUE')) throw new UseCaseError(409, 'すでに返事待ちの申請があります')
     throw e
   })
-  return (await deps.requests.find(id))!
+  const request = (await deps.requests.find(id))!
+  deps.notifier.notify(recipientId, {
+    title: 'コーヒーチャットの申請',
+    body: `${request.requester.displayName}さんから申請が届きました`,
+    screen: 'coffeeChat',
+  })
+  return request
 }
 
 // 承諾・見送りは受け取った側、取り消しは送った側だけができる
 export async function respondCoffeeChat(
   repo: CoffeeChatRequestRepository,
+  notifier: Notifier,
   residentId: string,
   id: string,
   action: unknown
@@ -65,7 +73,16 @@ export async function respondCoffeeChat(
   if (request.status !== 'pending' || !(await repo.transition(id, next))) {
     throw new UseCaseError(409, 'この申請はすでに処理済みです')
   }
-  return (await repo.find(id))!
+  const updated = (await repo.find(id))!
+  // 見送り・取り消しは知らせない（見送られたことを通知で突きつけない）
+  if (next === 'accepted') {
+    notifier.notify(updated.requesterId, {
+      title: 'コーヒーチャット',
+      body: `${updated.recipient.displayName}さんが申請を承諾しました`,
+      screen: 'coffeeChat',
+    })
+  }
+  return updated
 }
 
 function nextStatus(

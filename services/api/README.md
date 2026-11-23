@@ -170,9 +170,9 @@ Android で同等機能を作る場合は `Media3 Transformer`（Jetpack）が A
 
 | Method | Path | 説明 |
 | --- | --- | --- |
-| GET | `/events?from=&to=` | **実装済み**。期間内（yyyy-MM-dd、最大 366 日）のイベント（D1 に行があるもの）とクリップ数 `{ events: [{ id, title, eventDate, calendarEventId, clipCount }] }`。日記のイベント一覧の本数表示用 |
-| POST | `/events/resolve` | **実装済み**。`{calendarEventId, eventDate}` → `{event}`（find-or-create）。行が無いときはカレンダーのキャッシュ（`calendar_events`）に実在する予定だけ作り、タイトルもそこから取る（無ければ 404） |
-| POST | `/events/:eventId/clips` | **実装済み**。multipart `{file, durationMs?}`（mp4。アプリが 2 秒・最大 1080p に切り出してから送る。30MB まで、1 人 1 イベント 20 本まで）→ R2 の `events/<eventId>/clips/<clipId>.mp4` に置き `{clip}`（201） |
+| GET | `/events?from=&to=` | **実装済み**。期間内（yyyy-MM-dd、最大 400 日）のイベントとクリップ数（日付の新しい順）`{ events: [{ id, title, eventDate, clipCount }] }` |
+| POST | `/events` | **実装済み**。`{title, eventDate}`（名前は 60 文字まで）でイベントを作る → `{event}`（201）。カレンダーの予定とは結び付けない |
+| POST | `/events/:eventId/clips` | **実装済み**。multipart `{file, durationMs?}`（mp4。アプリが 2 秒・横長 1080p に切り出してから送る。30MB まで、1 人 1 イベント 20 本まで）→ R2 の `events/<eventId>/clips/<clipId>.mp4` に置き `{clip}`（201） |
 | GET | `/events/:eventId/clips` | **実装済み**。みんなのクリップ（古い順）`{ clips: [{ id, eventId, residentId, author, durationMs, createdAt }] }` |
 | GET | `/events/:eventId/clips/:clipId/file` | **実装済み**。動画本体。R2 は公開せず、Worker がログインを確かめてから中継する（`Cache-Control: private, immutable`） |
 | DELETE | `/events/:eventId/clips/:clipId` | **実装済み**。自分のクリップだけ（他人のは 403）。R2 からも消す（204） |
@@ -182,26 +182,69 @@ Android で同等機能を作る場合は `Media3 Transformer`（Jetpack）が A
 
 ### 日記（setlog 風の 2 秒クリップ）
 
-テーブル定義: [`infrastructure/db/migrations/0004_daily_clips.sql`](infrastructure/db/migrations/0004_daily_clips.sql)
+テーブル定義: [`infrastructure/db/migrations/0009_shared_daily_clips.sql`](infrastructure/db/migrations/0009_shared_daily_clips.sql)
+（元は `0004_daily_clips.sql`。1 人 1 日 1 本・本人だけだったのを作り直した）
 
-クリップは日常用とイベント用の 2 種類に分ける。
+クリップは日常用とイベント用の 2 種類に分ける。どちらもみんなが見られる（ログインしていれば。投稿者の名前も出す）。
 
 | | 日常（`daily_clips`） | イベント（`event_video_clips`） |
 | --- | --- | --- |
-| 単位 | 1 人 1 日 1 本（撮り直しは上書き） | 1 イベントに何本でも、誰でも |
-| 見える人 | 本人だけ | みんな |
-| 思い出ビデオ | 期間を選んで本人の端末で合成（サーバーに保存しない。音源は任意） | `event_memory_videos` の流れ（音源 MP3 必須） |
+| 単位 | 1 人 1 日 3 本まで（消すと枠が戻る） | 居住者が作ったイベントに 1 人 20 本まで |
+| 動画 | 2 秒・横長 720p + サムネイル JPEG | 2 秒・横長 1080p |
+| 思い出ビデオ | 自分のクリップを期間で選んで端末で合成（サーバーに保存しない。音源は任意） | `event_memory_videos` の流れ（音源 MP3 必須） |
 
-- カレンダーのイベントは Google カレンダー由来で D1 の `events` に行が無いので、
-  `POST /events/resolve` で `calendar_event_id + event_date` から find-or-create してから `/events/:id/clips` に投稿する
-- イベントのクリップは誰でも見られる（ログインしていれば）。投稿者の名前も出す（匿名ではない）
-- 長さ 2 秒はアプリ側で切り出してからアップロードする（DB では強制しない）
+- 動画は横長（16:9）に固定。2 秒・横長への切り抜きはアプリ側で行ってからアップロードする（DB では強制しない）
+- イベントはカレンダーの予定と結び付けず、`POST /events` でその都度作る
 
 | Method | Path | 説明 |
 | --- | --- | --- |
-| GET | `/daily-clips?from=&to=` | 自分の日記クリップ一覧 |
-| PUT | `/daily-clips/:date` | multipart `{file, caption?}`。その日のクリップを作成 or 上書き |
-| DELETE | `/daily-clips/:date` | |
+| GET | `/daily-clips?date=` | その日のみんなのクリップ（古い順）`{clips: [{id, date, residentId, author, durationMs, hasThumbnail, createdAt}]}` |
+| GET | `/daily-clips/mine?from=&to=` | 自分のクリップ（日付順）。期間を省くと全部（連続日数・カレンダー・思い出ビデオ用） |
+| GET | `/daily-clips/counts?from=&to=` | 日ごとのみんなの本数 `{counts: [{date, count}]}`（62 日まで。カレンダーの月表示用） |
+| POST | `/daily-clips` | multipart `{date, file, thumbnail?, durationMs?, caption?}`。動画 10MB・サムネイル（JPEG）512KB まで、明日の日付まで。4 本目は 409（201） |
+| GET | `/daily-clips/:id/file` | 動画本体（`Cache-Control: private, immutable`） |
+| GET | `/daily-clips/:id/thumbnail` | サムネイル。0009 より前の投稿には無く 404（アプリが動画から作る） |
+| DELETE | `/daily-clips/:id` | 自分のクリップだけ（他人のは 403）。R2 からも消す（204） |
+
+- 本体は R2 の `daily/<residentId>/<date>/<clipId>.mp4`（サムネイルは `.jpg`）
+- 1 日 3 本の上限は、本数の確認と追加を 1 文の `INSERT ... SELECT ... WHERE (COUNT) < 3` で行って守る（同時に投稿されても超えない）
+- 月表示の本数は `daily_clip_days`（日付ごとの本数。`daily_clips` の INSERT / DELETE のトリガーで増減）から読む。
+  `daily_clips` を数えると月に何千行も読むため（D1 は読んだ行数で制限される）
+- 一覧はサムネイルだけを取り、動画は再生時に取る（みんなの動画を一覧のたびにダウンロードしないため）
+
+### プッシュ通知（APNs）
+
+テーブル定義: [`infrastructure/db/migrations/0008_device_tokens.sql`](infrastructure/db/migrations/0008_device_tokens.sql)
+
+| Method | Path | 説明 |
+| --- | --- | --- |
+| POST | `/devices` | `{token, environment: "sandbox" \| "production"}`。アプリが起動のたびに送る（持ち主・送り先が変わったときだけ書き込む） |
+| DELETE | `/devices/:token` | ログアウト時。本人のトークンだけ消す |
+
+通知を送るきっかけ（送り先は相手だけ。操作した本人には送らない）:
+
+| きっかけ | 送り先 | 文面 |
+| --- | --- | --- |
+| コヒチャの申請 | 申請された人 | 「〇〇さんから申請が届きました」 |
+| コヒチャの承諾 | 申請した人 | 「〇〇さんが申請を承諾しました」（見送り・取り消しは知らせない） |
+| 文通の手紙（最初の 1 通も） | 相手 | 「（差出人のペンネーム）から手紙が届きました」。本名・本文は出さない |
+| 気になるのマッチ | 先に like していた人 | 「〇〇さんとマッチしました」（初めてマッチしたときだけ） |
+| ひま募集への参加 | 主催者 | 「〇〇さんが「（タイトル）」に参加します」（初めて参加したときだけ） |
+
+- ユースケースは `domain/notification.ts` の `Notifier` に頼むだけで、APNs への送信（`infrastructure/push/`）は
+  レスポンスを返した後に `waitUntil` で行う。送信に失敗しても本来の処理は失敗させない
+- APNs へはトークン認証（.p8 の鍵で署名した ES256 の JWT。50 分使い回す）。410 / BadDeviceToken のトークンは消す
+- ペイロードの `screen`（`coffeeChat` / `penPal` / `likes` / `himaGathering`）で、アプリは開くタブを決める
+- 鍵（`APNS_KEY_ID` / `APNS_PRIVATE_KEY`）が未設定なら通知は送らない。設定:
+
+```sh
+npx wrangler secret put APNS_KEY_ID        # Apple Developer で作った APNs 用の鍵の Key ID
+npx wrangler secret put APNS_PRIVATE_KEY   # AuthKey_XXXX.p8 の中身をそのまま貼る
+```
+
+  チーム ID（`APNS_TEAM_ID`）とバンドル ID（`APNS_TOPIC`）は `wrangler.jsonc` の vars。
+  ローカルで偽の APNs に向けるときは `--var APNS_HOST:http://localhost:xxxx`
+- お気に入りしたイベントの 24 時間前・1 時間前の通知は、アプリが端末内で予約する（サーバーは関わらない）
 
 ### 交流機能
 
@@ -284,9 +327,9 @@ api/
 
 iOS アプリが使うエンドポイントはすべて実装済み（認証・図鑑・属性・コヒチャ・交流機能・既存機能・イベントのクリップ）。
 **未実装（`501 Not Implemented` のスタブ。`presentation/routes/_notImplemented.ts`）は、写真（`/residents/:id/photos`・
-`/residents/me/photos`）・思い出ビデオのジョブ（`/events/:eventId/memory-video`）・日記の日常（`/daily-clips`）・
+`/residents/me/photos`）・思い出ビデオのジョブ（`/events/:eventId/memory-video`）・
 Web 版ログイン（`/auth/google/start`・`/callback`）**。
-iOS は思い出ビデオをその場で端末内に合成して終わり、日常のクリップは端末内にだけ保存しているので、これらが無くても動く。
+iOS は思い出ビデオをその場で端末内に合成して終わるので、これらが無くても動く。
 
 実装済みの部分の、モックとの意図的な違い（iOS は影響を受けない）:
 - 他人のもの・存在しないものの削除は 404（モックは黙って 200）。削除の成功は 204
@@ -351,7 +394,7 @@ npm run typecheck
   （`wrangler.jsonc` の `triggers.crons`、15 分ごと。`presentation/scheduled.ts`）が GAS から過去 30 日〜60 日先の予定を取り、
   範囲内に始まる `calendar_events` の行と突き合わせ、**差分だけを書く**。カレンダーから消えた予定は論理削除（`deleted_at` を入れる）、
   新しい予定は追加、内容が変わった予定（と、消えた後に戻ってきた予定）だけ上書きする。変わらない予定には何も書かない。
-  範囲より古い予定は同期で触らずに残す（日記の「イベント」の過去分。一覧 API は返さない）。
+  範囲より古い予定は同期で触らずに残す（一覧 API は返さない）。
   D1 は書いた行数（インデックス更新込み）で制限されるため。丸ごと入れ替えていたときは 1 日 12 万行以上書いて無料枠（10 万行/日）を超えた。
   物理削除はインデックスの分まで数えられるが、論理削除はインデックス列を変えないので 1 行で済む
 - **版（`calendar_meta` の `version`）は予定が変わったときだけ進める**（同期で差分があったとき・共有カレンダーに作ったとき）。
@@ -379,8 +422,11 @@ npm run typecheck
 - [x] デプロイ（https://college-app-api.whitepenguinmatsuo.workers.dev。マイグレーション 0001〜0006 適用済み）
 - [ ] GAS のシークレット登録（`GAS_WEBAPP_URL` / `GAS_POST_SECRET`）と GAS（`services/gas`）の差し替え
 - [x] 図鑑・属性・コヒチャ・交流機能のエンドポイントの実装
-- [x] イベントのクリップの共有（`/events`・`/events/resolve`・`/events/:eventId/clips`。R2 に保存）
-- [ ] 写真・思い出ビデオのジョブ・日記（日常）のアップロード（R2）のエンドポイントの実装
+- [x] イベントのクリップの共有（`/events` の一覧・作成、`/events/:eventId/clips`。R2 に保存）
+- [x] 日記（日常）をみんなで見る（`/daily-clips`。1 日 3 本・サムネイル付き）
+- [ ] 写真・思い出ビデオのジョブのエンドポイントの実装
+- [x] プッシュ通知（`/devices`、APNs への送信。コヒチャ・文通・気になる・ひま募集）
+- [ ] APNs の鍵の登録（`APNS_KEY_ID` / `APNS_PRIVATE_KEY`）と、本物の APNs への送信の確認
 - [x] 自前セッション認証（ネイティブアプリ用 `POST /auth/google`・ログアウト・`/auth/me`・`requireAuth`）
 - [ ] Web 版用の Cookie ログイン（`/auth/google/start`・`/auth/google/callback`）
 - [x] 旧 Supabase の既存機能（いまひま・招待グループ・MY EVENT）と、Next.js の `/api/events*` の移植

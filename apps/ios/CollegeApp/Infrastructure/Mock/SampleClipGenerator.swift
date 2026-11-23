@@ -4,7 +4,7 @@ import UIKit
 /// モックモード用のサンプル 2 秒クリップを生成する。
 /// カメラの無いシミュレータでも日記・思い出ビデオを試せるように、色が流れる背景に文字を描いた動画を作る。
 enum SampleClipGenerator {
-    private static let size = CGSize(width: 720, height: 1280)
+    private static let size = ClipProcessing.dailySize
     private static let fps: Int32 = 30
 
     static func generate(to url: URL, title: String, subtitle: String, hue: CGFloat) async throws {

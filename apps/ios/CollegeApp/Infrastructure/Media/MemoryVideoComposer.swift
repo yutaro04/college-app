@@ -3,11 +3,11 @@ import UIKit
 
 /// 2 秒クリップを連結して「思い出ビデオ」を書き出す（オンデバイス合成。AGENTS.md の決定事項）。
 ///
-/// - 縦長 1080x1920 にアスペクトフィルで揃える（向きの違うクリップが混ざっても崩れない）
+/// - 横長 1920x1080 にアスペクトフィルで揃える（動画は横画面に固定。縦長で撮られた古いクリップが混ざっても崩れない）
 /// - 音源は居住者が自分で選んだ MP3（等）のみ。指定があればクリップの音は使わず音源を流し、最後をフェードアウトする。
 ///   YouTube などからの音声抽出は行わない
 enum MemoryVideoComposer {
-    static let renderSize = CGSize(width: 1080, height: 1920)
+    static let renderSize = CGSize(width: 1920, height: 1080)
 
     static func compose(clips: [URL], music: URL?, to output: URL) async throws {
         let composition = AVMutableComposition()
@@ -35,7 +35,7 @@ enum MemoryVideoComposer {
             }
 
             let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
-            layer.setTransform(try await fillTransform(for: source), at: cursor)
+            layer.setTransform(try await fillTransform(for: source, renderSize: renderSize), at: cursor)
             let instruction = AVMutableVideoCompositionInstruction()
             instruction.timeRange = CMTimeRange(start: cursor, duration: duration)
             instruction.layerInstructions = [layer]
@@ -73,8 +73,8 @@ enum MemoryVideoComposer {
         }
     }
 
-    /// 撮影時の向き（preferredTransform）を反映したうえで、renderSize をはみ出しなく埋める変換
-    private static func fillTransform(for track: AVAssetTrack) async throws -> CGAffineTransform {
+    /// 撮影時の向き（preferredTransform）を反映したうえで、renderSize をはみ出しなく埋める変換（はみ出た分は切り落とす）
+    static func fillTransform(for track: AVAssetTrack, renderSize: CGSize) async throws -> CGAffineTransform {
         let natural = try await track.load(.naturalSize)
         let preferred = try await track.load(.preferredTransform)
         let oriented = CGRect(origin: .zero, size: natural).applying(preferred)

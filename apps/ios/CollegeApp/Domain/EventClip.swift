@@ -11,12 +11,11 @@ struct EventClip: Codable, Identifiable, Hashable {
     let createdAt: String
 }
 
-/// クリップの投稿先になったイベント（`events` の行）とクリップ数。
-/// カレンダーの予定とは `calendarEventId` + `eventDate`（= `CalendarEvent.id` + `dateKey`）で対応する
+/// クリップを集めるイベント（`events` の行）とクリップ数。カレンダーの予定とは結び付けず、居住者がその都度作る
 struct EventSummary: Codable, Identifiable, Hashable {
     let id: String
     let title: String
+    /// yyyy-MM-dd
     let eventDate: String
-    let calendarEventId: String?
     let clipCount: Int
 }

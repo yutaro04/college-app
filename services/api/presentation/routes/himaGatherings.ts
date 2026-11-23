@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth'
 import { D1HimaGatheringRepository } from '../../infrastructure/db/socialRepository'
 import { cancelHimaGathering, createHimaGathering, setHimaGatheringJoined } from '../../application/social'
 import { UseCaseError } from '../../application/errors'
+import { notifierFor } from '../notifier'
 
 // ひま募集（時間指定で人を集める）。要ログイン
 export const himaGatheringsRoute = new Hono<AppEnv>()
@@ -36,13 +37,13 @@ himaGatheringsRoute.delete('/:id', async (c) => {
 // POST /hima-gatherings/:id/join — 参加（定員超過は 409）→ {gathering}
 himaGatheringsRoute.post('/:id/join', async (c) => {
   const repo = new D1HimaGatheringRepository(c.env.DB)
-  const gathering = await setHimaGatheringJoined(repo, c.get('auth').residentId, c.req.param('id'), true)
+  const gathering = await setHimaGatheringJoined(repo, c.get('auth').residentId, c.req.param('id'), true, notifierFor(c))
   return c.json({ gathering })
 })
 
 // DELETE /hima-gatherings/:id/join — 参加取り消し → {gathering}
 himaGatheringsRoute.delete('/:id/join', async (c) => {
   const repo = new D1HimaGatheringRepository(c.env.DB)
-  const gathering = await setHimaGatheringJoined(repo, c.get('auth').residentId, c.req.param('id'), false)
+  const gathering = await setHimaGatheringJoined(repo, c.get('auth').residentId, c.req.param('id'), false, notifierFor(c))
   return c.json({ gathering })
 })

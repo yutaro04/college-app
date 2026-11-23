@@ -141,6 +141,19 @@ export class D1PenPalRepository implements PenPalRepository {
     return { id, fromMe: true, body, createdAt: now }
   }
 
+  async recipientOf(senderId: string, threadId: string): Promise<{ residentId: string; senderAlias: string } | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT CASE WHEN starter_resident_id = ?1 THEN partner_resident_id ELSE starter_resident_id END AS recipient,
+                CASE WHEN starter_resident_id = ?1 THEN starter_alias ELSE partner_alias END AS sender_alias
+           FROM pen_pal_threads
+          WHERE id = ?2 AND (starter_resident_id = ?1 OR partner_resident_id = ?1)`
+      )
+      .bind(senderId, threadId)
+      .first<{ recipient: string; sender_alias: string }>()
+    return row ? { residentId: row.recipient, senderAlias: row.sender_alias } : null
+  }
+
   async close(threadId: string, now: string): Promise<void> {
     await this.db
       .prepare('UPDATE pen_pal_threads SET closed_at = ? WHERE id = ? AND closed_at IS NULL')

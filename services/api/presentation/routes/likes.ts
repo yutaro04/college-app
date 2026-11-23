@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth'
 import { D1LikeRepository } from '../../infrastructure/db/socialRepository'
 import { discoverCandidates, putLike } from '../../application/social'
 import { UseCaseError } from '../../application/errors'
+import { notifierFor } from '../notifier'
 
 // 気になる（マチアプ風の相互いいね）。片思いの相手は返さない（人数だけ）。要ログイン
 export const likesRoute = new Hono<AppEnv>()
@@ -35,6 +36,12 @@ likesRoute.get('/received-count', async (c) => {
 // PUT /likes/:residentId — {kind: "like" | "pass", topic?} → {matched}
 likesRoute.put('/:residentId', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
-  const result = await putLike(new D1LikeRepository(c.env.DB), c.get('auth').residentId, c.req.param('residentId'), body)
+  const result = await putLike(
+    new D1LikeRepository(c.env.DB),
+    c.get('auth').residentId,
+    c.req.param('residentId'),
+    body,
+    notifierFor(c)
+  )
   return c.json(result)
 })

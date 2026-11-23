@@ -75,11 +75,20 @@ export interface LikeMatch {
 
 export interface LikeRepository {
   residentExists(residentId: string): Promise<boolean>
+  // 通知の文面用（マッチした相手に、自分の名前で知らせる）
+  displayName(residentId: string): Promise<string | null>
   // まだ振り分けていない人（自分以外）を属性つきで返す。並べ替えはユースケース側
   listUndecided(residentId: string): Promise<ResidentWithAttributes[]>
   myAttributeIds(residentId: string): Promise<string[]>
-  // 振り分けを記録（同じ相手は上書き）し、相手からも like されていれば true
-  upsert(from: string, to: string, kind: ResidentLikeKind, topic: string | null, now: string): Promise<boolean>
+  // 振り分けを記録（同じ相手は上書き）する。matched: 相手からも like されている。
+  // newlyMatched: この操作で初めてマッチした（もともと like 済みなら false。通知を二重に送らないため）
+  upsert(
+    from: string,
+    to: string,
+    kind: ResidentLikeKind,
+    topic: string | null,
+    now: string
+  ): Promise<{ matched: boolean; newlyMatched: boolean }>
   listMatches(residentId: string): Promise<LikeMatch[]>
   countReceived(residentId: string): Promise<number>
 }
@@ -164,8 +173,8 @@ export interface HimaGatheringRepository {
   findState(id: string): Promise<{ hostId: string; endsAt: string; cancelled: boolean } | null>
   create(hostId: string, input: NewHimaGathering, now: string): Promise<HimaGathering>
   cancel(id: string, now: string): Promise<void>
-  // 定員に空きがあるときだけ参加させる。参加済み、または参加できたら true
-  join(id: string, residentId: string, now: string): Promise<boolean>
+  // 定員に空きがあるときだけ参加させる。joined: いま参加した / already: 参加済み / full: 定員に達している
+  join(id: string, residentId: string, now: string): Promise<'joined' | 'already' | 'full'>
   leave(id: string, residentId: string): Promise<void>
 }
 
@@ -207,6 +216,8 @@ export interface PenPalRepository {
   // 相手からの未読の手紙を既読にしてから一覧を返す
   readLetters(residentId: string, threadId: string, now: string): Promise<PenPalLetter[]>
   addLetter(residentId: string, threadId: string, body: string, now: string): Promise<PenPalLetter>
+  // 通知の宛先用。相手の resident id と、相手から見た差出人のペンネーム。**API レスポンスには絶対に出さない**
+  recipientOf(senderId: string, threadId: string): Promise<{ residentId: string; senderAlias: string } | null>
   close(threadId: string, now: string): Promise<void>
   report(residentId: string, threadId: string, reason: string | null, now: string): Promise<void>
 }

@@ -16,7 +16,9 @@
     // iOS は Google に直接ログインし、そのとき得た access token を POST /auth/google に送る。
     // GAS_WEBAPP_URL / GAS_POST_SECRET（共有カレンダーの読み書きを任せる GAS）はシークレットなので
     // ここには書かず `wrangler secret put` で設定する
-    "GOOGLE_CLIENT_IDS": "627516720362-2ukviegfp03vf5jbuiu4avob88g48r23.apps.googleusercontent.com"
+    "GOOGLE_CLIENT_IDS": "627516720362-2ukviegfp03vf5jbuiu4avob88g48r23.apps.googleusercontent.com",
+    "APNS_TEAM_ID": "YGG499QVBP",
+    "APNS_TOPIC": "college.hlab.CollegeApp"
   },
   "d1_databases": [
     {

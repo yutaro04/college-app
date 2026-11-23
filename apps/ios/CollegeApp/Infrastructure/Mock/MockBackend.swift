@@ -39,6 +39,9 @@ final class MockBackend: @unchecked Sendable {
     var social = MockSocialState()
     /// 日記のイベントクリップの状態（`MockBackend+Events.swift`）
     var eventClips = MockEventClipState()
+    /// 日記の日常クリップ（動画本体は持たない）。最初に使われたときにサンプルを入れる
+    var dailyClips: [DailyClip] = []
+    var dailyClipsSeeded = false
 
     private init() {
         categories = MockSeed.categories
@@ -219,6 +222,7 @@ final class MockBackend: @unchecked Sendable {
 
         default:
             if path.first == "events" { return eventsAPI(method: method, path: path, query: query, input: input) }
+            if path.first == "daily-clips" { return dailyClipsAPI(method: method, path: path, query: query, body: body) }
             if let reply = legacyAPI(method: method, route: route, param: param, input: input) { return reply }
             return socialAPI(method: method, path: path, query: query, input: input)
         }

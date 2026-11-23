@@ -155,6 +155,14 @@ export class D1LikeRepository implements LikeRepository {
     return row !== null
   }
 
+  async displayName(residentId: string): Promise<string | null> {
+    const row = await this.db
+      .prepare('SELECT display_name FROM residents WHERE id = ?')
+      .bind(residentId)
+      .first<{ display_name: string }>()
+    return row?.display_name ?? null
+  }
+
   async listUndecided(residentId: string): Promise<ResidentWithAttributes[]> {
     // 自分が like / pass のどちらかを付けた相手は除く
     const undecided = `SELECT r.id FROM residents r
@@ -198,8 +206,17 @@ export class D1LikeRepository implements LikeRepository {
     return results.map((r) => r.attribute_id)
   }
 
-  async upsert(from: string, to: string, kind: ResidentLikeKind, topic: string | null, now: string): Promise<boolean> {
-    const [, reverse] = await this.db.batch([
+  async upsert(
+    from: string,
+    to: string,
+    kind: ResidentLikeKind,
+    topic: string | null,
+    now: string
+  ): Promise<{ matched: boolean; newlyMatched: boolean }> {
+    const [previous, , reverse] = await this.db.batch([
+      this.db
+        .prepare('SELECT kind FROM resident_likes WHERE from_resident_id = ? AND to_resident_id = ?')
+        .bind(from, to),
       this.db
         .prepare(
           `INSERT INTO resident_likes (from_resident_id, to_resident_id, kind, topic, created_at) VALUES (?, ?, ?, ?, ?)
@@ -213,7 +230,9 @@ export class D1LikeRepository implements LikeRepository {
         )
         .bind(to, from),
     ])
-    return kind === 'like' && reverse.results.length > 0
+    const matched = kind === 'like' && reverse.results.length > 0
+    const wasLike = (previous.results as { kind: string }[])[0]?.kind === 'like'
+    return { matched, newlyMatched: matched && !wasLike }
   }
 
   async listMatches(residentId: string): Promise<LikeMatch[]> {
@@ -517,7 +536,7 @@ export class D1HimaGatheringRepository implements HimaGatheringRepository {
       .run()
   }
 
-  async join(id: string, residentId: string, now: string): Promise<boolean> {
+  async join(id: string, residentId: string, now: string): Promise<'joined' | 'already' | 'full'> {
     // 定員の確認と追加を 1 文で行い、同時に参加されても定員を超えないようにする
     const inserted = await changed(
       this.db
@@ -530,13 +549,13 @@ export class D1HimaGatheringRepository implements HimaGatheringRepository {
         )
         .bind(residentId, now, id)
     )
-    if (inserted) return true
+    if (inserted) return 'joined'
     // 追加されなかったのが「参加済み」なら成功扱い
     const row = await this.db
       .prepare('SELECT 1 AS ok FROM hima_gathering_participants WHERE gathering_id = ? AND resident_id = ?')
       .bind(id, residentId)
       .first()
-    return row !== null
+    return row !== null ? 'already' : 'full'
   }
 
   async leave(id: string, residentId: string): Promise<void> {

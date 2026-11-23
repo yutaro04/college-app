@@ -8,8 +8,8 @@ import {
   deleteEventClip,
   getEventClipFile,
   listEventClips,
+  createEvent,
   listEvents,
-  resolveEvent,
   uploadEventClip,
   type EventClipDeps,
 } from '../../application/eventClips'
@@ -30,18 +30,17 @@ const deps = (c: Context<AppEnv>): EventClipDeps => ({
   storage: new R2MediaStorage(c.env.MEDIA),
 })
 
-// GET /events?from=&to= — 期間内のイベント（クリップの投稿先として作られたもの）とクリップ数
+// GET /events?from=&to= — 期間内のイベントとクリップ数（日付の新しい順）
 eventsRoute.get('/', async (c) => {
   const events = await listEvents(new D1EventRepository(c.env.DB), c.req.query('from'), c.req.query('to'))
   return c.json({ events })
 })
 
-// POST /events/resolve — {calendarEventId, eventDate}。カレンダーのイベントに対応する
-// events 行を find-or-create して返す（クリップの投稿先 eventId を得るため）
-eventsRoute.post('/resolve', async (c) => {
+// POST /events — {title, eventDate}。クリップを集めるイベントを作る（カレンダーとは結び付けない）
+eventsRoute.post('/', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
-  const event = await resolveEvent(new D1EventRepository(c.env.DB), c.get('auth').residentId, body)
-  return c.json({ event })
+  const event = await createEvent(new D1EventRepository(c.env.DB), c.get('auth').residentId, body)
+  return c.json({ event }, 201)
 })
 
 // POST /events/:eventId/clips — multipart {file, durationMs?} を R2 に置いて EventVideoClip 作成

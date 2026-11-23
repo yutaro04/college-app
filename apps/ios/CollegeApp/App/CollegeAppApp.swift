@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct CollegeAppApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var auth = AuthStore.shared
     @State private var toast = ToastCenter()
 

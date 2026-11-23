@@ -33,56 +33,31 @@ export class D1EventRepository implements EventRepository {
     return row ? toEvent(row) : null
   }
 
-  async findByCalendarEvent(calendarEventId: string, eventDate: string): Promise<Event | null> {
-    const row = await this.db
-      .prepare('SELECT * FROM events WHERE calendar_event_id = ? AND event_date = ?')
-      .bind(calendarEventId, eventDate)
-      .first<EventRow>()
-    return row ? toEvent(row) : null
-  }
-
-  async findOrCreateForCalendarEvent(
-    calendarEventId: string,
-    eventDate: string,
-    title: string,
-    residentId: string
-  ): Promise<Event> {
-    // 同時に作られたら一意インデックス（uniq_events_calendar_event）で片方が無視される
+  async create(title: string, eventDate: string, residentId: string, now: string): Promise<Event> {
+    const id = crypto.randomUUID()
     await this.db
-      .prepare(
-        `INSERT OR IGNORE INTO events (id, title, event_date, calendar_event_id, created_by_resident_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .bind(crypto.randomUUID(), title, eventDate, calendarEventId, residentId, new Date().toISOString())
+      .prepare('INSERT INTO events (id, title, event_date, created_by_resident_id, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, title, eventDate, residentId, now)
       .run()
-    return (await this.findByCalendarEvent(calendarEventId, eventDate))!
-  }
-
-  async calendarEventTitle(calendarEventId: string, eventDate: string): Promise<string | null> {
-    const row = await this.db
-      .prepare('SELECT title FROM calendar_events WHERE event_id = ? AND date_key = ? AND deleted_at IS NULL LIMIT 1')
-      .bind(calendarEventId, eventDate)
-      .first<{ title: string }>()
-    return row?.title ?? null
+    return { id, title, eventDate, calendarEventId: null, createdByResidentId: residentId, createdAt: now }
   }
 
   async listWithClipCounts(from: string, to: string): Promise<EventSummary[]> {
     const { results } = await this.db
       .prepare(
-        `SELECT e.id, e.title, e.event_date, e.calendar_event_id, COUNT(c.id) AS clip_count
+        `SELECT e.id, e.title, e.event_date, COUNT(c.id) AS clip_count
            FROM events e
            LEFT JOIN event_video_clips c ON c.event_id = e.id
           WHERE e.event_date BETWEEN ? AND ?
           GROUP BY e.id
-          ORDER BY e.event_date DESC`
+          ORDER BY e.event_date DESC, e.created_at DESC`
       )
       .bind(from, to)
-      .all<{ id: string; title: string; event_date: string; calendar_event_id: string | null; clip_count: number }>()
+      .all<{ id: string; title: string; event_date: string; clip_count: number }>()
     return results.map((r) => ({
       id: r.id,
       title: r.title,
       eventDate: r.event_date,
-      calendarEventId: r.calendar_event_id,
       clipCount: r.clip_count,
     }))
   }

@@ -3,9 +3,9 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 「カメラで 2 秒撮る」「ライブラリから選ぶ」のボタン。選ばれた動画のファイル URL を返す（2 秒への切り出しは呼び出し側）
+/// 「カメラで 2 秒撮る」「ライブラリから選ぶ」のボタン。選ばれた動画のファイル URL を返す（2 秒・横長への切り出しは呼び出し側）
 struct ClipSourceButtons: View {
-    var cameraTitle = "カメラで2秒撮る"
+    var cameraTitle = "カメラで2秒撮る（横向き）"
     let onPicked: (URL) async -> Void
 
     @State private var showingCamera = false
@@ -29,6 +29,9 @@ struct ClipSourceButtons: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(SecondaryButtonStyle())
+            Text("動画は横長になります。縦で撮った動画は中央を横長に切り抜きます")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.textTertiary)
         }
         .disabled(processing)
         .fullScreenCover(isPresented: $showingCamera) {
@@ -118,15 +121,16 @@ struct ClipThumbnail: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Color(.tertiarySystemFill)
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
+        // 大きさは呼び出し側の枠で決め、画像は枠に合わせて切り抜く
+        Color(.tertiarySystemFill)
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                }
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .task(id: "\(url.path)#\(revision)") {
             image = await ThumbnailCache.shared.image(for: url)
         }
@@ -148,7 +152,7 @@ struct VideoPlayerSheet: View {
             VStack(spacing: 16) {
                 if let player {
                     VideoPlayer(player: player)
-                        .aspectRatio(9 / 16, contentMode: .fit)
+                        .aspectRatio(16 / 9, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 ShareLink(item: url) {

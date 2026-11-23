@@ -1,4 +1,5 @@
 import { PEN_NAMES, SOCIAL_LIMITS as L, type PenPalLetter, type PenPalRepository, type PenPalThread } from '../domain/social'
+import type { Notifier } from '../domain/notification'
 import { UseCaseError } from './errors'
 import { optionalText, requiredText } from './social'
 
@@ -7,6 +8,17 @@ import { optionalText, requiredText } from './social'
 
 function letterBody(raw: unknown): string {
   return requiredText(raw, L.penPalLetter, '手紙', '手紙を書いてください')
+}
+
+// 相手に「手紙が届いた」と知らせる。文面に出すのは、相手から見た差出人のペンネームだけ（本名・本文は出さない）
+async function notifyRecipient(repo: PenPalRepository, notifier: Notifier, senderId: string, threadId: string) {
+  const recipient = await repo.recipientOf(senderId, threadId)
+  if (!recipient) return
+  notifier.notify(recipient.residentId, {
+    title: '文通',
+    body: `${recipient.senderAlias}から手紙が届きました`,
+    screen: 'penPal',
+  })
 }
 
 // 重ならない 2 つのペンネームをランダムに選ぶ
@@ -29,12 +41,14 @@ export async function startPenPal(
   repo: PenPalRepository,
   residentId: string,
   body: Record<string, unknown>,
+  notifier: Notifier,
   now = new Date()
 ): Promise<PenPalThread> {
   const text = letterBody(body.body)
   const partnerId = await repo.pickPartner(residentId)
   if (!partnerId) throw new UseCaseError(409, 'いま手紙を受け取れる人がいません')
   const threadId = await repo.start(residentId, partnerId, pickAliases(), text, now.toISOString())
+  await notifyRecipient(repo, notifier, residentId, threadId)
   return myThread(repo, residentId, threadId)
 }
 
@@ -53,11 +67,14 @@ export async function sendPenPalLetter(
   residentId: string,
   threadId: string,
   body: Record<string, unknown>,
+  notifier: Notifier,
   now = new Date()
 ): Promise<PenPalLetter> {
   const thread = await myThread(repo, residentId, threadId)
   if (thread.closedAt) throw new UseCaseError(409, 'この文通は終了しています')
-  return repo.addLetter(residentId, threadId, letterBody(body.body), now.toISOString())
+  const letter = await repo.addLetter(residentId, threadId, letterBody(body.body), now.toISOString())
+  await notifyRecipient(repo, notifier, residentId, threadId)
+  return letter
 }
 
 // PATCH /pen-pals/:id。いまは {action: "close"}（文通を終える）だけ

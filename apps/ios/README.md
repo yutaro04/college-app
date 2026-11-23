@@ -34,8 +34,8 @@ Web 版（Next.js PWA）の `collegeCalendar/frontend` を SwiftUI に移植し�
 | 投稿フォームの設定 | 新 API `GET /calendar-events/config` |
 | イベント作成 | 新 API `POST /calendar-events`（プライベートのときは端末の Google access token を添える） |
 | 図鑑・交流 | 新 API |
-| 日記（イベント） | 新 API `/events`（`POST /events/resolve` で投稿先を用意 → クリップを multipart で投稿・一覧・削除）。動画本体は R2 にあり、`GET /events/:eventId/clips/:clipId/file` でダウンロードして `Clips/event-cache/` にキャッシュする |
-| 日記（日常） | 端末内だけ（`Clips/daily/`。`/daily-clips` が未実装のため） |
+| 日記（イベント） | 新 API `/events`（一覧・`POST /events` で作成 → クリップを multipart で投稿・一覧・削除）。イベントはカレンダーと結び付けず、その都度作る。動画本体は `GET /events/:eventId/clips/:clipId/file` でダウンロードして `Clips/event-cache/` にキャッシュする |
+| 日記（日常） | 新 API `/daily-clips`（1 人 1 日 3 本まで、みんなが見られる）。月のカレンダーは自分の一覧（`/mine`）と日ごとの本数（`/counts`）、日付を開くとその日のみんなの一覧。サムネイルは `Clips/daily-thumbs/`、動画は再生時に `Clips/daily-cache/` に取る（`DiaryStore`） |
 
 ---
 
@@ -103,9 +103,9 @@ Xcode から実行する場合は、デバイスを選んで ⌘R でよい。
 - 初期データは `MockSeed.swift`（人物・会社名はすべて架空）。アプリを再起動すると初期状態に戻る
 - ひまを表明すると、約 10 秒後に誰かから誘いが届いたことになる（30 秒ポーリングで通知される）
 - 文通で手紙を送ると約 15 秒後に相手から返事が来る。ひま募集を立てると約 10 秒後に誰かが参加する
-- 日記: 初回起動時に過去 2 週間分（ところどころ抜け）のサンプル日記を生成する。イベントは開いたときに
-  モックのサーバー（`MockBackend+Events.swift`）が他の人のクリップを 3 本登録し、アプリはダウンロードの代わりに
-  サンプル動画をその場で生成する（`Infrastructure/Mock/SampleClipGenerator.swift`）
+- 日記: モックのサーバー（`MockBackend+DailyClips.swift`・`MockBackend+Events.swift`）が過去 2 週間分のみんなの日常クリップと、
+  イベント 2 つ（他の人のクリップ 3 本ずつ）を登録する。アプリはダウンロードの代わりにサンプル動画（横長）をその場で生成する
+  （`Infrastructure/Mock/SampleClipGenerator.swift`）
 - 最初に開くタブを指定: `-InitialTab calendar|hima|directory|connect|diary`
 - タブ内のセグメントも指定できる: `-InitialSegment now|gather|free|people|recommendations|wishes|coffeeChat|likes|penPal|daily|event`
 
@@ -124,6 +124,13 @@ Xcode のスキーム > Run > Arguments > **Arguments Passed On Launch** に追�
 ```
 -CollegeAPIBaseURL http://localhost:8787     # シミュレータ
 -CollegeAPIBaseURL http://192.168.x.x:8787   # 実機（Mac の LAN IP）
+```
+
+ローカルの D1 には Google でログインできないので、Debug ビルドに限り、DB に入れたテスト用のセッションで入れる
+（`sessions.token_hash` にトークンの SHA-256 を入れておく）:
+
+```
+-DebugSessionToken <token> -DebugResidentId <resident id>
 ```
 
 コマンドラインから動かす場合:
@@ -199,7 +206,8 @@ CollegeApp/
 │  ├─ Mock/                          モックモード（MockURLProtocol / MockBackend / MockSeed / SampleClipGenerator）
 │  ├─ Media/                         2 秒クリップの保存・切り出し・思い出ビデオ合成（AVFoundation）
 │  ├─ Persistence/KeychainStore.swift
-│  ├─ Notifications/LocalNotifier.swift  `UNUserNotificationCenter` のラッパー
+│  ├─ Notifications/                 LocalNotifier（ローカル通知）・PushRegistrar（APNs 登録・AppDelegate）・
+│  │                                 FavoriteReminders（お気に入りの通知の予約）
 │  └─ StaticData/                    collegeInfo・mailingLists（固定データ）
 ├─ Presentation/                    画面（SwiftUI View）
 │  ├─ Root/RootView.swift
@@ -218,15 +226,18 @@ CollegeApp/
 ## Web 版との差分（意図的なもの）
 
 - **Realtime を使わない**。新着の誘いは 30 秒ポーリングで検知する。
-- **通知**は Service Worker ではなく `UNUserNotificationCenter` のローカル通知。
-  許可は起動時ではなく「暇を表明した直後」（＝誘いが届きうるタイミング）に求める。
-- **イベント通知 / ランドリー通知**は Web 版でもリリース時非表示のため未移植。
+- **通知**は Service Worker ではなく、プッシュ通知（APNs。`PushRegistrar`）とローカル通知。許可はログイン後に求める。
+  - プッシュ通知: コヒチャの申請・承諾、文通の手紙、気になるのマッチ、ひま募集への参加（新 API が送る）。開くとそのタブへ
+  - ローカル通知: お気に入りしたイベントの 24 時間前・1 時間前（終日の予定は前日 20 時・当日 8 時。`FavoriteReminders`）、
+    ひまの誘い（アプリ起動中のポーリング）
+  - Xcode から入れた開発版は APNs の sandbox、TestFlight / App Store 版は production としてトークンを登録する
+- **ランドリー通知**は Web 版でもリリース時非表示のため未移植。
 - お気に入りは `localStorage` ではなく `UserDefaults`、セッション・Google のトークンはキーチェーンに保存。
 - **アプリ全体がログイン必須**。未ログインならログイン画面だけを出す（一度ログインすればログアウトするまで出ない）。
 
 ## 未対応
 
-- プッシュ通知（APNs）。現状はアプリ起動中のポーリングによるローカル通知のみ。
+- ひまの誘いはプッシュ通知にしていない（アプリ起動中のポーリングによるローカル通知のみ）。
 - App Store 用アイコンは Web 版の 192×192 を 1024×1024 に拡大したもの。
   提出前に 1024×1024 の原寸画像に差し替えること。
 
@@ -239,7 +250,7 @@ CollegeApp/
 - ~~コーヒーチャット申請（1on1 のお誘い）~~ → UI実装済み（モックデータで動作）
 - 顔写真・紙の図鑑のスキャン画像・関連写真の投稿
 - ~~イベントごとの短尺動画クリップの投稿~~ → 日記タブに実装済み（日常用の毎日 2 秒と分けている）。
-  イベントのクリップは新 API に上げてみんなで共有する。日常のクリップはアップロード API が未実装のため端末内にだけある
+  動画は横長（16:9）に固定し、日常もイベントも新 API に上げてみんなで見る
 - **思い出ビデオの生成は iOS 側の責務**（`Infrastructure/Media/MemoryVideoComposer.swift` で実装済み）: `AVMutableComposition` + `AVAssetExportSession` で
   クリップを連結し、居住者がアップロードした MP3 を `AVMutableAudioMix` でミックスして
   オンデバイスで書き出す（サーバー側では合成処理を行わない）。Web 版は完成した動画の再生のみ対応。

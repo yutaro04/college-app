@@ -13,7 +13,8 @@ import {
 import { UseCaseError } from './errors'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const LIST_RANGE_DAYS_MAX = 366
+/** 一覧の期間の上限（アプリは過去 1 年 + 先 1 か月を読む） */
+const LIST_RANGE_DAYS_MAX = 400
 
 export interface EventClipDeps {
   events: EventRepository
@@ -31,23 +32,24 @@ export async function listEvents(events: EventRepository, from: unknown, to: unk
   return events.listWithClipCounts(from, to)
 }
 
-// POST /events/resolve — カレンダーの予定（ID + 日付）に対応する events 行を find-or-create する。
-// まだ行が無いときは、カレンダーのキャッシュに実在する予定に限って作る（タイトルもキャッシュから取る）
-export async function resolveEvent(
+const EVENT_TITLE_MAX = 60
+
+// POST /events — {title, eventDate}。イベントはカレンダーと結び付けず、居住者がその都度作る
+export async function createEvent(
   events: EventRepository,
   residentId: string,
-  body: { calendarEventId?: unknown; eventDate?: unknown }
-): Promise<Event> {
-  const calendarEventId = typeof body.calendarEventId === 'string' ? body.calendarEventId : ''
+  body: { title?: unknown; eventDate?: unknown },
+  now = new Date()
+): Promise<EventSummary> {
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  if (!title) throw new UseCaseError(400, 'イベント名を入れてください')
+  if (title.length > EVENT_TITLE_MAX) throw new UseCaseError(400, `イベント名は ${EVENT_TITLE_MAX} 文字までです`)
   const eventDate = typeof body.eventDate === 'string' ? body.eventDate : ''
-  if (!calendarEventId || calendarEventId.length > 1024 || !DATE_RE.test(eventDate)) {
-    throw new UseCaseError(400, 'calendarEventId と eventDate（yyyy-MM-dd）を指定してください')
+  if (!DATE_RE.test(eventDate) || Number.isNaN(Date.parse(eventDate))) {
+    throw new UseCaseError(400, 'eventDate を yyyy-MM-dd で指定してください')
   }
-  const existing = await events.findByCalendarEvent(calendarEventId, eventDate)
-  if (existing) return existing
-  const title = await events.calendarEventTitle(calendarEventId, eventDate)
-  if (title === null) throw new UseCaseError(404, 'カレンダーにこのイベントが見つかりません')
-  return events.findOrCreateForCalendarEvent(calendarEventId, eventDate, title, residentId)
+  const event = await events.create(title, eventDate, residentId, now.toISOString())
+  return { id: event.id, title: event.title, eventDate: event.eventDate, clipCount: 0 }
 }
 
 export async function listEventClips(deps: EventClipDeps, eventId: string): Promise<EventClipView[]> {

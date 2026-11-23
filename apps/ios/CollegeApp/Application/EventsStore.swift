@@ -19,8 +19,6 @@ final class EventsStore {
 
     /// 一度に読む日数
     static let pageDays = 30
-    /// 日記の「イベント」で使う過去の日数（サーバーの同期範囲と同じ）
-    static let pastDays = 30
     /// 版の問い合わせの最短間隔（サーバーの同期間隔）
     private static let checkInterval: TimeInterval = 15 * 60
 
@@ -77,15 +75,6 @@ final class EventsStore {
         defer { loadingMore = false }
         let from = Self.addDays(1, to: cache.to)
         await fetch(from: from, to: Self.addDays(Self.pageDays - 1, to: from))
-    }
-
-    /// 日記の「イベント」用に、過去 30 日分も読んでおく
-    func ensurePast() async {
-        if cache == nil { await refresh() }
-        guard let cache else { return }
-        let from = Self.addDays(-Self.pastDays, to: DateUtil.dateKey(Date()))
-        guard from < cache.from else { return }
-        await fetch(from: from, to: Self.addDays(-1, to: cache.from))
     }
 
     func addLocalEvent(_ event: CalendarEvent) {

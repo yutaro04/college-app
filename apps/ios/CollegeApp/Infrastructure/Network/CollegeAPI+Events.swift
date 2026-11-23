@@ -2,7 +2,7 @@ import Foundation
 
 /// 日記の「イベント」— みんなで撮る 2 秒クリップ（`/events`）
 extension CollegeAPI {
-    /// GET /events?from=&to= — クリップの投稿先になったイベントとクリップ数（yyyy-MM-dd）
+    /// GET /events?from=&to= — 期間内のイベントとクリップ数（yyyy-MM-dd。日付の新しい順）
     static func events(from: String, to: String) async throws -> [EventSummary] {
         struct Response: Decodable { let events: [EventSummary] }
         let body: Response = try await send(
@@ -11,24 +11,17 @@ extension CollegeAPI {
         return body.events
     }
 
-    /// POST /events/resolve — カレンダーの予定に対応するイベントを用意してもらう（無ければ作られる）
-    static func resolveEvent(_ event: CalendarEvent) async throws -> EventSummary {
+    /// POST /events — クリップを集めるイベントを作る（カレンダーとは結び付けない）
+    static func createEvent(title: String, eventDate: String) async throws -> EventSummary {
         struct Body: Encodable {
-            let calendarEventId: String
-            let eventDate: String
-        }
-        struct Resolved: Decodable {
-            let id: String
             let title: String
             let eventDate: String
-            let calendarEventId: String?
         }
-        struct Response: Decodable { let event: Resolved }
+        struct Response: Decodable { let event: EventSummary }
         let body: Response = try await send(
-            path: "/events/resolve", method: "POST", json: Body(calendarEventId: event.id, eventDate: event.dateKey)
+            path: "/events", method: "POST", json: Body(title: title, eventDate: eventDate)
         )
-        let e = body.event
-        return EventSummary(id: e.id, title: e.title, eventDate: e.eventDate, calendarEventId: e.calendarEventId, clipCount: 0)
+        return body.event
     }
 
     /// GET /events/:eventId/clips — みんなのクリップ（古い順）

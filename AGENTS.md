@@ -22,7 +22,7 @@ SHIMOKITA COLLEGE 向け「COLLEGE APP」。寮生（カレッジ生）向けの
 - 新規開発中の機能（通称「カレッジ生図鑑」）: 居住者プロフィール、趣味・興味・専門分野・大学・会社等の
   属性タグ、属性による検索（＝マッチング）、コーヒーチャット（1on1）申請、顔写真・紙の図鑑スキャン画像・
   関連写真の投稿、イベントごとの短尺動画クリップ投稿、クリップ+MP3から作る「思い出ビデオ」
-- 日記（setlog 風）: 毎日 2 秒の動画を 1 本撮る「日常」と、イベントごとにみんなで撮る「イベント」を分けて持つ。
+- 日記（setlog 風）: 毎日 2 秒の動画を撮ってみんなで見る「日常」（1 人 1 日 3 本まで）と、その都度作ったイベントでみんなで撮る「イベント」を分けて持つ。
   クリップをつなげて思い出ビデオにする
 - 交流機能: おすすめの店、気になる（マチアプ風の相互いいね）、「〇〇あったら誘って」、空き時間の登録・閲覧、
   ひま募集（時間指定で人を集める）、匿名文通
@@ -58,14 +58,16 @@ college-app/
 | Google のトークン（calendar.events スコープ）は**端末のキーチェーンだけに置き、サーバーは預からない**。プライベートカレンダーへの投稿時だけ access token を `POST /calendar-events` に添えて送る | サーバーに Google の refresh token と client secret を持たせないため |
 | マッチングは **属性による検索・絞り込み**のみ。自動マッチングのバッチ処理は行わない | シンプルに実装でき、追加テーブルも不要なため（ユーザー合意済み） |
 | 「気になる」は**本人の操作による相互いいね**（双方 like でマッチ）。片思いの相手は明かさない | マチアプ風の機能要望に応えるため。バッチ処理ではないので上の決定とは矛盾しない |
-| 日記は**日常用（`daily_clips`、1人1日1本・本人だけが見る）とイベント用（`event_video_clips`、みんなで撮ってみんなで見る）を分ける** | ユーザーの指示（基本は毎日1本の日記、イベントごとに撮ることもある） |
-| イベントの思い出ビデオは音源必須、日常の思い出ビデオは音源任意（無ければクリップの音） | `event_memory_videos.music_r2_key` が NOT NULL の既存設計に合わせたため。日常はサーバーに動画を保存しないので制約なし |
+| 日記は**日常用（`daily_clips`）とイベント用（`event_video_clips`）を分ける**。どちらも**みんなが見られる**（ログインしていれば。投稿者の名前も出す）。日常は**1 人 1 日 3 本まで**で、自分の分は消せて、消すと枠が戻る（上限は API の INSERT で守る）。**イベントはカレンダーの予定と結び付けず、居住者がその都度作る**（`POST /events`。名前と日付だけ） | ユーザーの指示（当初は日常 1 日 1 本・本人だけだったが、イベントと同じくみんなで見られるように変更。イベントをカレンダーに結び付けると数が多すぎるため都度作成に変更） |
+| イベントの思い出ビデオは音源必須、日常の思い出ビデオは音源任意（無ければクリップの音） | `event_memory_videos.music_r2_key` が NOT NULL の既存設計に合わせたため。日常の思い出ビデオはサーバーに保存しないので制約なし |
+| **動画は横長（16:9）に固定**。撮影・選択した動画は端末で 2 秒・横長に切り抜いてから送る（縦で撮った動画は中央を切り抜く）。日常は 720p、イベントは 1080p。思い出ビデオも 1920x1080。日常は投稿時に小さなサムネイル（JPEG）も送り、一覧はサムネイルだけを取って動画は再生時に取る。カレンダーの月表示の本数は `daily_clip_days`（トリガーで増減）から読む | ユーザーの指示（横画面固定。カレンダーのマスも横長）。みんなの動画を一覧のたびにダウンロードしない・月表示で daily_clips を何千行も読まないため（D1・R2 の無料枠） |
 | 匿名文通は**相手の resident id・名前を API レスポンスに絶対に含めない**（ペンネームのみ）。通報窓口を必ず用意する | 匿名性はクライアントでなくサーバーで担保するため。匿名ゆえの嫌がらせ対策 |
 | 属性（タグ）は **ユーザーが自由に追加できるフリータグ** | 管理者による事前登録の運用負荷を避けるため（ユーザー合意済み） |
 | 思い出ビデオの音源は **居住者がアップロードするMP3のみ**。YouTube音声の抽出・埋め込みは**絶対に実装しない** | YouTubeの利用規約違反・著作権侵害リスクがあるため。一度提案したが明確に却下された経緯あり |
 | 思い出ビデオの動画合成（クリップ結合+音声ミックス）は **iOS側でAVFoundationによりオンデバイスで行う**。サーバー側（Workers/外部API/自前VPS）では行わない | Cloudflare Workersはffmpeg相当の処理ができない。外部動画合成APIやVPSのコスト・運用を避けるため。Web版はこの機能を持たず、完成動画の再生のみ対応 |
 | 既存機能（いまひま・カレンダー招待・MY EVENT・表示名・イベント一覧・投稿先の選択肢・イベント作成）は**すべて新 API に移した**。別リポジトリ（`collegeCalendar/frontend`）の **Next.js API は使わない** | Next.js 側は Supabase 依存で動かなくなったため。イベント一覧もスプレッドシート廃止に伴い移した |
-| **スプレッドシートは使わない**（旧 EventCache は廃止）。共有カレンダーの予定は、新 API の Cron Trigger（15 分ごと）が GAS（`services/gas`）経由で取り、D1 の `calendar_events` に入れる。アプリの一覧は D1 を読むだけ。取得範囲は過去 30 日〜60 日先。**既存の行と突き合わせて差分だけを書く**: 消えた予定は論理削除（`deleted_at`）、新しい予定は追加、内容が変わった予定だけ上書き。丸ごと消して入れ直さない。範囲より古い予定は同期で触らずに残す。予定が変わったときだけ版（`calendar_meta.version`）を進める。**アプリは予定を端末にキャッシュし、版が変わったときだけ読み直す**。読むのは今日から 30 日分ずつ（スクロールで次の 30 日。日記用に過去 30 日） | ユーザーの指示（スプレッドシートは運用しない）。GAS は遅いので一覧表示のたびには呼ばない。過去分は日記の「イベント」用。丸ごと入れ替えていたら 15 分ごと × 約 340 件で書き込みが 1 日 12 万行を超え、D1 無料枠（10 万行/日）に達した |
+| **スプレッドシートは使わない**（旧 EventCache は廃止）。共有カレンダーの予定は、新 API の Cron Trigger（15 分ごと）が GAS（`services/gas`）経由で取り、D1 の `calendar_events` に入れる。アプリの一覧は D1 を読むだけ。取得範囲は過去 30 日〜60 日先。**既存の行と突き合わせて差分だけを書く**: 消えた予定は論理削除（`deleted_at`）、新しい予定は追加、内容が変わった予定だけ上書き。丸ごと消して入れ直さない。範囲より古い予定は同期で触らずに残す。予定が変わったときだけ版（`calendar_meta.version`）を進める。**アプリは予定を端末にキャッシュし、版が変わったときだけ読み直す**。読むのは今日から 30 日分ずつ（スクロールで次の 30 日） | ユーザーの指示（スプレッドシートは運用しない）。GAS は遅いので一覧表示のたびには呼ばない。丸ごと入れ替えていたら 15 分ごと × 約 340 件で書き込みが 1 日 12 万行を超え、D1 無料枠（10 万行/日）に達した |
+| 通知は**プッシュ通知（APNs）を新 API（Workers）から直接送る**（FCM などの外部サービスは使わない）。送るのはコヒチャの申請・承諾、文通の手紙、気になるのマッチ、ひま募集への参加。**お気に入りしたイベントの通知（24 時間前・1 時間前。終日は前日 20 時・当日 8 時）は端末内のローカル通知**で、サーバーは関わらない。文通の通知はペンネームだけを出す | ユーザーの指示。お気に入りは端末内（UserDefaults）にしかないため、端末で予約するのが一番安く確実。外部サービスを増やさないため |
 | 共有カレンダー（000_イベント / 001_ハウス・委員会）と ROOM の**読み書きは GAS に任せる**（スクリプトの持ち主の権限で動く）。新 API ↔ GAS はシークレット（新 API の `GAS_POST_SECRET` = GAS のスクリプト プロパティ `POST_SECRET`）で守る | 寮生全員に共有カレンダーの編集権限を配ったり、サービスアカウントに Workspace 管理者の設定をしたりせずに済むため |
 
 ## 実装状況
@@ -74,7 +76,7 @@ college-app/
 
 - カレンダーの予定は `EventsStore` が端末にキャッシュする（`Infrastructure/Persistence/CalendarCacheFile.swift`）。
   起動時はキャッシュを表示し、サーバーには版だけを問い合わせる（15 分以内の再問い合わせはしない。引っ張って更新は除く）。
-  最初は今日から 30 日分、カレンダーの一番下までスクロールしたら次の 30 日を読む。日記の「イベント」を開いたら過去 30 日分も読む
+  最初は今日から 30 日分、カレンダーの一番下までスクロールしたら次の 30 日を読む
 - 通信先は新 API（`services/api`）だけ（Next.js API は使わなくなった）。DDD4層
   （`Domain/ Application/ Infrastructure/ Presentation/` + `Shared/`）に再編済み、ビルド確認済み
 - **既定は本番モード**（https://college-app-api.whitepenguinmatsuo.workers.dev に繋ぎ、Google ログイン必須）。
@@ -87,11 +89,12 @@ college-app/
   （レスポンス形状は`MockBackend.collegeAPI`が事実上の仕様。API実装時はこれに合わせるか、両方直すこと）
 - 交流機能（おすすめの店・気になる・誘って・空き時間・ひま募集・匿名文通）も**UI + クライアント実装済み**
   （`CollegeAPI+Social.swift`、モックは`MockBackend+Social.swift`）
-- 日記（日常・イベント）も実装済み。2 秒への切り出し（最大 1080p）・思い出ビデオの合成（`Infrastructure/Media/`）は実際に動く。
-  **イベントのクリップは新 API（`/events`）に上げて共有**し、動画本体はダウンロードして `Clips/event-cache/` にキャッシュする
-  （`EventClipsStore`。カレンダーの予定とは `rowKey` = ID + 日付で対応）。**日常のクリップは `/daily-clips` が未実装のため
-  端末内（Application Support/Clips/daily）にだけ保存**している。思い出ビデオは端末で合成して共有シートで渡すだけで、サーバーには上げない。
-  モックでは`MockBackend+Events.swift`が他の人のイベントクリップを登録し、アプリが`SampleClipGenerator`でサンプル動画を作る（過去の日記も同様）
+- 日記（日常・イベント）も実装済み。2 秒・横長への切り出し（イベントは 1080p、日常は 720p）・思い出ビデオの合成（`Infrastructure/Media/`）は実際に動く。
+  **日常は `/daily-clips`、イベントは `/events` に上げてみんなで見る**。日常（`DiaryStore`）は月のカレンダーに自分のサムネイルとみんなの本数を出し、
+  日付を開くとその日のみんなのクリップ（サムネイル）が並ぶ。サムネイルは `Clips/daily-thumbs/`、動画は再生時に `Clips/daily-cache/` に取る。
+  イベント（`EventClipsStore`）は一覧（過去 1 年 + 先 1 か月）と作成・クリップの投稿。動画は `Clips/event-cache/` にキャッシュする。
+  思い出ビデオは端末で合成して共有シートで渡すだけで、サーバーには上げない（日常は自分のクリップだけをつなげる）。
+  モックでは`MockBackend+DailyClips.swift`・`MockBackend+Events.swift`が他の人のクリップを登録し、アプリが`SampleClipGenerator`でサンプル動画を作る
 - タブ構成: Calendar / ひま（いまひま・募集・空き時間） / 図鑑（みんな・おすすめ店・誘って） /
   交流（コヒチャ・気になる・文通） / 日記（日常・イベント）。Settings（図鑑プロフィール編集・各種情報）は
   日記タブ右上の歯車からシートで開く
@@ -100,6 +103,9 @@ college-app/
   `CollegeAPI` が全リクエストに Bearer で付ける。新 API が 401 を返したらログイン画面に戻す。
   Google の iOS 用 OAuth クライアント（同意画面は「内部」、Calendar API 有効）は作成済みで、`AppConfig.googleClientID` と
   新 API の `GOOGLE_CLIENT_IDS` に設定済み。`AppConfig.defaultCollegeAPIBaseURL` はデプロイ済みの workers.dev の URL
+- 通知: プッシュ通知は `Infrastructure/Notifications/PushRegistrar.swift`（ログイン後に許可を求め、デバイストークンを `/devices` に登録。
+  ログアウト時に削除。通知を開くとそのタブへ）。entitlements は `apps/ios/CollegeApp.entitlements`（aps-environment）。
+  お気に入りの通知は `FavoriteReminders.swift`（お気に入り・予定が変わるたびに予約し直す。iOS の上限 64 件のうち 56 件まで）
 - 写真（顔写真・紙の図鑑スキャン）は**未実装**
 
 ### `services/api`（スキーマ確定・雛形実装済み、ビジネスロジックは未実装）
@@ -112,23 +118,27 @@ college-app/
   `0004_daily_clips.sql`（daily_clips、events.calendar_event_id）、
   `0005_hima_calendar.sql`（hima_statuses/hima_invites/invite_groups/created_calendar_events。旧 Supabase から移した既存機能）、
   `0006_calendar_cache.sql`（calendar_events/calendar_meta。旧 EventCache スプレッドシートの置き換え）、
-  `0007_calendar_soft_delete.sql`（calendar_events.deleted_at。同期で消えた予定の論理削除）
+  `0007_calendar_soft_delete.sql`（calendar_events.deleted_at。同期で消えた予定の論理削除）、
+  `0008_device_tokens.sql`（device_tokens。プッシュ通知の宛先）、
+  `0009_shared_daily_clips.sql`（daily_clips を 1 日 3 本・サムネイル付きに作り直し、daily_clip_days とトリガー、events の日付索引）
 - Hono雛形: `npm install`済み、`tsc --noEmit`通過確認済み。**実装済みエンドポイントは
   `GET /health`、`GET /attribute-categories`、認証（`POST /auth/google`・`POST /auth/logout`・`GET /auth/me`）、
   `PATCH /residents/me`、いまひま（`/hima-statuses`）、カレンダー招待（`/invite-groups`・`/invite-directory`）、
   カレンダー（`/calendar-events` の一覧・投稿先の選択肢・作成・MY EVENT）、図鑑（`/residents`・`/residents/matches`・
   `/residents/:id`・`/residents/me/attributes`・`/attributes`）、コヒチャ（`/coffee-chat-requests`）、交流機能
-  （おすすめの店・気になる・誘って・空き時間・ひま募集・匿名文通）、日記のイベントクリップ（`GET /events`・`POST /events/resolve`・
+  （おすすめの店・気になる・誘って・空き時間・ひま募集・匿名文通）、日記のイベント（`GET /events`・`POST /events`（作成）・
   `/events/:eventId/clips` の投稿・一覧・本体取得・削除。本体は R2 の `events/<eventId>/clips/<clipId>.mp4`。R2 は公開せず
-  Worker が認証してから中継する）。iOS が使うものはすべて実装済み**。
+  Worker が認証してから中継する）、日記の日常（`/daily-clips` のその日の一覧・自分の一覧・日ごとの本数・投稿・本体/サムネイル取得・削除。
+  本体は R2 の `daily/<residentId>/<date>/<clipId>.mp4`（と `.jpg`））、プッシュ通知の宛先（`/devices`）と
+  APNs への送信（コヒチャの申請・承諾、文通の手紙、気になるのマッチ、ひま募集への参加。`domain/notification.ts` の `Notifier`）。
+  iOS が使うものはすべて実装済み**。
   カレンダーの同期は Cron Trigger（`presentation/scheduled.ts`、15 分ごと）。D1 が空のとき（デプロイ直後）は一覧の初回取得でその場で同期する。
   要ログインのルートには `presentation/middleware/auth.ts` の `requireAuth` を付ける（`c.get('auth')` で residentId が取れる）。
   いずれもローカル D1（`wrangler dev --local`）で正常系・異常系を確認済み（GAS は偽のサーバーで代用）。
   本物の Google アカウントでのログインと、本物の GAS との連携は未確認
-  未実装（`501 Not Implemented`のスタブ）は写真・思い出ビデオのジョブ（`/events/:eventId/memory-video`）・
-  日記の日常（`/daily-clips`）・Web 版ログインだけ
+  未実装（`501 Not Implemented`のスタブ）は写真・思い出ビデオのジョブ（`/events/:eventId/memory-video`）・Web 版ログインだけ
 - D1 データベース（`college-app`、APAC）と R2 バケット（`college-app-media`）は**作成済み**、0001〜0006 のマイグレーションも
-  リモートに適用済み（0007 は未適用。`npm run db:migrate:remote` をデプロイより先に実行する）。API は **https://college-app-api.whitepenguinmatsuo.workers.dev にデプロイ済み**（Cron 15 分ごと）。
+  リモートに適用済み（0008・0009 は未適用。`npm run db:migrate:remote` をデプロイより先に実行する。APNs の鍵 `APNS_KEY_ID` / `APNS_PRIVATE_KEY` も未登録で、未登録の間は通知を送らない）。API は **https://college-app-api.whitepenguinmatsuo.workers.dev にデプロイ済み**（Cron 15 分ごと）。
   GAS のシークレット登録と GAS の差し替えはユーザーが実行中。リソース作成やデプロイにはユーザー自身の
   Cloudflareアカウント認証が必要なため、エージェントは`wrangler login/d1 create/r2 bucket create/deploy`
   を勝手に実行しないこと
@@ -153,9 +163,9 @@ Resident ─N:M─ Resident（ResidentLike: like/pass。双方likeでマッチ�
 HimaGathering（主催Resident）─N:M─ Resident（参加者）
 PenPalThread（starter/partner + ペンネーム）─1:N─ PenPalLetter, PenPalReport
 
-Resident ─1:N─ DailyClip（clip_date ごとに1本。日記の日常用）
+Resident ─1:N─ DailyClip（clip_date ごとに3本まで。日記の日常用。みんなが見られる）
 
-Event (最小限。Calendar本体の移行は別途。calendar_event_id + event_date でカレンダーのイベントと対応)
+Event (居住者がその都度作る。title + event_date。calendar_event_id は旧方式の名残で、新しく作るイベントでは null)
   ├─1:N─ EventVideoClip (投稿者, r2_key, duration_ms)
   └─1:N─ EventMemoryVideo (music_r2_key, status, output_r2_key)
 ```

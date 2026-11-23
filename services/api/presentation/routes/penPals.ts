@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth'
 import { D1PenPalRepository } from '../../infrastructure/db/penPalRepository'
 import { readPenPalLetters, reportPenPal, sendPenPalLetter, startPenPal, updatePenPal } from '../../application/penPals'
 import { UseCaseError } from '../../application/errors'
+import { notifierFor } from '../notifier'
 
 // 匿名文通。レスポンスには相手の resident_id / 表示名を絶対に含めないこと（ペンネームのみ）。
 // 自分が当事者でないスレッドはすべて 404（存在の有無も明かさない）。要ログイン
@@ -24,7 +25,7 @@ penPalsRoute.get('/', async (c) => {
 // POST /pen-pals — {body}。ランダムな相手を選んでスレッドを作り、最初の手紙を送る
 penPalsRoute.post('/', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
-  const thread = await startPenPal(new D1PenPalRepository(c.env.DB), c.get('auth').residentId, body)
+  const thread = await startPenPal(new D1PenPalRepository(c.env.DB), c.get('auth').residentId, body, notifierFor(c))
   return c.json({ thread }, 201)
 })
 
@@ -38,7 +39,7 @@ penPalsRoute.get('/:id/letters', async (c) => {
 penPalsRoute.post('/:id/letters', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
   const repo = new D1PenPalRepository(c.env.DB)
-  const letter = await sendPenPalLetter(repo, c.get('auth').residentId, c.req.param('id'), body)
+  const letter = await sendPenPalLetter(repo, c.get('auth').residentId, c.req.param('id'), body, notifierFor(c))
   return c.json({ letter }, 201)
 })
 

@@ -5,6 +5,7 @@ import { UseCaseError } from '../../application/errors'
 import { listCoffeeChatRequests, requestCoffeeChat, respondCoffeeChat } from '../../application/coffeeChat'
 import { D1CoffeeChatRequestRepository } from '../../infrastructure/db/coffeeChatRequestRepository'
 import { D1ResidentRepository } from '../../infrastructure/db/residentRepository'
+import { notifierFor } from '../notifier'
 
 export const coffeeChatRequestsRoute = new Hono<AppEnv>()
 coffeeChatRequestsRoute.use('*', requireAuth)
@@ -18,7 +19,11 @@ coffeeChatRequestsRoute.onError((e, c) => {
 coffeeChatRequestsRoute.post('/', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
   const request = await requestCoffeeChat(
-    { requests: new D1CoffeeChatRequestRepository(c.env.DB), residents: new D1ResidentRepository(c.env.DB) },
+    {
+      requests: new D1CoffeeChatRequestRepository(c.env.DB),
+      residents: new D1ResidentRepository(c.env.DB),
+      notifier: notifierFor(c),
+    },
     c.get('auth').residentId,
     body
   )
@@ -41,6 +46,7 @@ coffeeChatRequestsRoute.patch('/:id', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
   const request = await respondCoffeeChat(
     new D1CoffeeChatRequestRepository(c.env.DB),
+    notifierFor(c),
     c.get('auth').residentId,
     c.req.param('id'),
     body.action

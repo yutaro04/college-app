@@ -18,21 +18,38 @@ enum ClipProcessing {
     /// 1 本あたりの長さ（setlog の 1 秒より少し長い 2 秒）
     static let clipSeconds = 2.0
 
-    /// 撮影・選択した動画の先頭 2 秒を mp4（最大 1080p）で書き出す。既存ファイルは上書きする。
-    /// イベントのクリップはこのままアップロードするので、4K で撮った動画も 1080p に落として軽くする
-    static func trimToClip(source: URL, destination: URL) async throws {
+    /// 日常のクリップの大きさ（毎日撮るので R2 の容量を抑えて 720p）
+    static let dailySize = CGSize(width: 1280, height: 720)
+    /// イベントのクリップの大きさ
+    static let eventSize = CGSize(width: 1920, height: 1080)
+
+    /// 撮影・選択した動画の先頭 2 秒を、横長（16:9）の mp4 で書き出す。既存ファイルは上書きする。
+    /// 動画は横画面に固定するので、縦で撮った動画は中央を横長に切り抜く（`MemoryVideoComposer.fillTransform` と同じ揃え方）。
+    /// クリップはこのままアップロードするので、4K で撮った動画も `size` に落として軽くする
+    static func trimToClip(source: URL, destination: URL, size: CGSize) async throws {
         let asset = AVURLAsset(url: source)
-        guard try await !asset.loadTracks(withMediaType: .video).isEmpty else { throw ClipError.noVideoTrack }
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ClipError.noVideoTrack }
         let duration = try await asset.load(.duration)
         let length = CMTimeMinimum(duration, CMTime(seconds: clipSeconds, preferredTimescale: 600))
 
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1920x1080) else {
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        layer.setTransform(try await MemoryVideoComposer.fillTransform(for: track, renderSize: size), at: .zero)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: length)
+        instruction.layerInstructions = [layer]
+        let composition = AVMutableVideoComposition()
+        composition.renderSize = size
+        composition.frameDuration = CMTime(value: 1, timescale: 30)
+        composition.instructions = [instruction]
+
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
             throw ClipError.exportFailed("export session")
         }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
         export.outputURL = temp
         export.outputFileType = .mp4
         export.timeRange = CMTimeRange(start: .zero, duration: length)
+        export.videoComposition = composition
         await export.export()
         guard export.status == .completed else {
             throw ClipError.exportFailed(export.error?.localizedDescription ?? "unknown")
@@ -40,6 +57,11 @@ enum ClipProcessing {
 
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: temp, to: destination)
+    }
+
+    /// 一覧用の小さなサムネイル（JPEG）。日常のクリップと一緒にアップロードする
+    static func thumbnailJPEG(for url: URL) async -> Data? {
+        await thumbnail(for: url, maxSize: 480)?.jpegData(compressionQuality: 0.7)
     }
 
     /// 動画の長さ（ミリ秒）。読めなければ nil

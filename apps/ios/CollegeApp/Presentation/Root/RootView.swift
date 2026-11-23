@@ -20,6 +20,7 @@ struct RootView: View {
     @State private var penPal = PenPalStore()
     @State private var diary = DiaryStore()
     @State private var eventClips = EventClipsStore()
+    private let push = PushRegistrar.shared
     /// 起動引数 `-InitialTab directory` などで最初に開くタブを指定できる（スクリーンショット確認用）
     @State private var selection: Tab = UserDefaults.standard.string(forKey: "InitialTab").flatMap(Tab.init) ?? .calendar
 
@@ -66,6 +67,8 @@ struct RootView: View {
                 .padding(.bottom, 56)
         }
         .task(id: auth.session?.user.id) {
+            await push.start()
+            await FavoriteReminders.reschedule(events: events.events, favoriteIds: favorites.ids)
             await myCreated.refresh()
             // バッジ表示のため、コヒチャタブを開く前に申請一覧を取っておく
             if auth.isSignedIn {
@@ -73,8 +76,28 @@ struct RootView: View {
                 await penPal.load()
             }
         }
+        // お気に入り・予定が変わったら、お気に入りの通知を予約し直す
+        .task(id: ReminderInput(ids: favorites.ids, events: events.events)) {
+            await FavoriteReminders.reschedule(events: events.events, favoriteIds: favorites.ids)
+        }
+        // プッシュ通知を開いたら、その機能のタブへ
+        .onChange(of: push.pendingScreen) { _, screen in
+            guard let screen else { return }
+            switch screen {
+            case "coffeeChat", "penPal", "likes": selection = .connect
+            case "himaGathering": selection = .hima
+            default: break
+            }
+            push.pendingScreen = nil
+        }
         .onChange(of: auth.authError) { _, newValue in
             if let newValue { toast.show(newValue) }
         }
     }
+}
+
+/// お気に入りの通知を予約し直すきっかけ
+private struct ReminderInput: Equatable {
+    let ids: Set<String>
+    let events: [CalendarEvent]
 }

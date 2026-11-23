@@ -41,6 +41,18 @@ final class AuthStore {
             return
         }
 
+        #if DEBUG
+        // ローカルの API（wrangler dev）に繋いで確かめるとき用。Google ログインを通さず、DB に入れたテスト用のセッションで入る:
+        //   -CollegeAPIBaseURL http://localhost:8787 -DebugSessionToken <token> -DebugResidentId <resident id>
+        if let token = UserDefaults.standard.string(forKey: "DebugSessionToken"),
+           let residentId = UserDefaults.standard.string(forKey: "DebugResidentId") {
+            CollegeAPI.Session.save(token)
+            session = AuthSession(user: SessionUser(id: residentId, email: nil))
+            await fetchProfile()
+            return
+        }
+        #endif
+
         // Supabase 時代のセッションが残っていれば捨てる（Supabase は廃止済み）
         KeychainStore.delete(key: "supabase.session")
 
@@ -84,6 +96,7 @@ final class AuthStore {
     }
 
     func signOut() async {
+        await PushRegistrar.shared.unregister()
         await CollegeAPI.signOut()
         if let tokens = loadGoogleTokens() {
             await GoogleAuth.revoke(tokens.refreshToken ?? tokens.accessToken)

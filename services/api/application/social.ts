@@ -13,6 +13,7 @@ import {
   type RecommendationGenre,
   type RecommendationRepository,
 } from '../domain/social'
+import type { Notifier } from '../domain/notification'
 import { UseCaseError } from './errors'
 
 // 交流機能（匿名文通以外）のユースケース。文通は penPals.ts
@@ -119,6 +120,7 @@ export async function putLike(
   residentId: string,
   targetId: string,
   body: Record<string, unknown>,
+  notifier: Notifier,
   now = new Date()
 ): Promise<{ matched: boolean }> {
   if (targetId === residentId || !(await repo.residentExists(targetId))) {
@@ -128,7 +130,12 @@ export async function putLike(
   if (kind !== 'like' && kind !== 'pass') throw new UseCaseError(400, 'kind は like か pass です')
   // pass のときの topic は意味が無いので捨てる
   const topic = kind === 'like' ? optionalText(body.topic, L.likeTopic, 'トピック') : null
-  const matched = await repo.upsert(residentId, targetId, kind, topic, now.toISOString())
+  const { matched, newlyMatched } = await repo.upsert(residentId, targetId, kind, topic, now.toISOString())
+  // 操作した本人は画面でマッチを知るので、相手にだけ知らせる
+  if (newlyMatched) {
+    const me = await repo.displayName(residentId)
+    notifier.notify(targetId, { title: '気になる', body: `${me ?? '誰か'}さんとマッチしました`, screen: 'likes' })
+  }
   return { matched }
 }
 
@@ -287,6 +294,7 @@ export async function setHimaGatheringJoined(
   residentId: string,
   id: string,
   joined: boolean,
+  notifier: Notifier,
   now = new Date()
 ): Promise<HimaGathering> {
   const state = await repo.findState(id)
@@ -294,10 +302,21 @@ export async function setHimaGatheringJoined(
   if (joined) {
     if (state.endsAt <= now.toISOString()) throw new UseCaseError(404, 'この募集はもう終わっています')
     if (state.hostId === residentId) throw new UseCaseError(400, '主催者は参加者に数えません')
-    if (!(await repo.join(id, residentId, now.toISOString()))) throw new UseCaseError(409, '定員に達しています')
-  } else {
-    await repo.leave(id, residentId)
+    const result = await repo.join(id, residentId, now.toISOString())
+    if (result === 'full') throw new UseCaseError(409, '定員に達しています')
+    const gathering = await repo.find(id)
+    if (!gathering) throw new UseCaseError(404, '見つかりません')
+    if (result === 'joined') {
+      const name = gathering.participants.find((p) => p.id === residentId)?.displayName ?? '誰か'
+      notifier.notify(state.hostId, {
+        title: 'ひま募集',
+        body: `${name}さんが「${gathering.title}」に参加します`,
+        screen: 'himaGathering',
+      })
+    }
+    return gathering
   }
+  await repo.leave(id, residentId)
   const gathering = await repo.find(id)
   if (!gathering) throw new UseCaseError(404, '見つかりません')
   return gathering

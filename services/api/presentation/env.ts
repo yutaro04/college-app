@@ -10,6 +10,14 @@ export interface Env {
   // 共有カレンダーの読み書きを任せる GAS の Web アプリ（`wrangler secret put` で設定する。GAS 側は services/gas）
   GAS_WEBAPP_URL?: string
   GAS_POST_SECRET?: string
+  // プッシュ通知（APNs）。チーム ID とバンドル ID は wrangler.jsonc の vars、鍵は `wrangler secret put` で設定する。
+  // 鍵が未設定なら通知は送らない
+  APNS_TEAM_ID: string
+  APNS_TOPIC: string
+  APNS_KEY_ID?: string
+  APNS_PRIVATE_KEY?: string
+  // 開発時に偽の APNs へ向けるとき用（.dev.vars）。本番では設定しない
+  APNS_HOST?: string
 }
 
 export type AppEnv = { Bindings: Env; Variables: { auth: AuthContext } }

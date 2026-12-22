@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Observation
 
 /// カレッジ生図鑑。居住者一覧・属性による絞り込み・マッチング・自分の図鑑プロフィールを扱う。
@@ -64,6 +65,31 @@ final class DirectoryStore {
     }
 
     // MARK: - 自分の図鑑プロフィール
+
+    func updateDisplayName(_ name: String) async throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        applyMe(try await CollegeAPI.updateMe(displayName: trimmed, bio: nil))
+        try? await search()
+    }
+
+    /// 写真ライブラリなどから選んだ画像を、正方形の JPEG にしてプロフィール画像にする
+    func updateAvatar(_ image: UIImage) async throws {
+        guard let jpeg = AvatarImage.jpeg(from: image) else { throw APIError.message("画像を読み込めませんでした") }
+        applyMe(try await CollegeAPI.uploadMyAvatar(jpeg: jpeg))
+        try? await search()
+    }
+
+    func removeAvatar() async throws {
+        applyMe(try await CollegeAPI.deleteMyAvatar())
+        try? await search()
+    }
+
+    /// 名前・画像はログイン情報（設定画面など）にも出ているので、そちらも合わせる
+    private func applyMe(_ resident: Resident) {
+        me = resident
+        AuthStore.shared.apply(resident)
+    }
 
     func updateBio(_ bio: String) async throws {
         me = try await CollegeAPI.updateMe(displayName: nil, bio: bio)

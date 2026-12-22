@@ -19,6 +19,8 @@ final class MockBackend: @unchecked Sendable {
         var email: String
         var bio: String?
         var attributeIds: [String]
+        /// プロフィール画像。モックは画像を置く場所が無いので data: URL で持つ
+        var avatarUrl: String? = nil
     }
 
     let lock = NSLock()
@@ -42,6 +44,8 @@ final class MockBackend: @unchecked Sendable {
     /// 日記の日常クリップ（動画本体は持たない）。最初に使われたときにサンプルを入れる
     var dailyClips: [DailyClip] = []
     var dailyClipsSeeded = false
+    /// ランドリーの使用状況（`MockBackend+Laundry.swift`）
+    var laundry = MockLaundryState()
 
     private init() {
         categories = MockSeed.categories
@@ -150,6 +154,17 @@ final class MockBackend: @unchecked Sendable {
             if let bio = input["bio"] as? String { residents[index].bio = bio }
             return encode(["resident": resident(myId)!])
 
+        case ("PUT", "residents/me/avatar"):
+            guard let index = residents.firstIndex(where: { $0.id == myId }) else { return notFound() }
+            guard let jpeg = Self.multipartFile("file", in: body) else { return error(400, "画像ファイル（file）を添えてください") }
+            residents[index].avatarUrl = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+            return encode(["resident": resident(myId)!])
+
+        case ("DELETE", "residents/me/avatar"):
+            guard let index = residents.firstIndex(where: { $0.id == myId }) else { return notFound() }
+            residents[index].avatarUrl = nil
+            return encode(["resident": resident(myId)!])
+
         case ("GET", "residents/me/attributes"):
             return encode(["attributes": resident(myId)?.attributes ?? []])
 
@@ -222,6 +237,7 @@ final class MockBackend: @unchecked Sendable {
 
         default:
             if path.first == "events" { return eventsAPI(method: method, path: path, query: query, input: input) }
+            if path.first == "laundry-machines" { return laundryAPI(method: method, path: path, input: input) }
             if path.first == "daily-clips" { return dailyClipsAPI(method: method, path: path, query: query, body: body) }
             if let reply = legacyAPI(method: method, route: route, param: param, input: input) { return reply }
             return socialAPI(method: method, path: path, query: query, input: input)
@@ -232,7 +248,7 @@ final class MockBackend: @unchecked Sendable {
     private static let collegeRoutes = [
         "health", "auth/me", "attribute-categories", "attributes",
         "residents", "residents/matches", "residents/me",
-        "residents/me/attributes", "residents/me/attributes/:id", "residents/:id",
+        "residents/me/attributes", "residents/me/attributes/:id", "residents/me/avatar", "residents/:id",
         "coffee-chat-requests", "coffee-chat-requests/:id",
         "hima-statuses", "hima-statuses/me", "hima-statuses/me/invites", "hima-statuses/:id/invites",
         "invite-groups", "invite-groups/:id", "invite-directory",
@@ -257,13 +273,23 @@ final class MockBackend: @unchecked Sendable {
     func resident(_ id: String) -> Resident? {
         guard let row = residents.first(where: { $0.id == id }) else { return nil }
         return Resident(
-            id: row.id, displayName: row.displayName, avatarUrl: nil, bio: row.bio,
+            id: row.id, displayName: row.displayName, avatarUrl: row.avatarUrl, bio: row.bio,
             attributes: row.attributeIds.compactMap(attribute)
         )
     }
 
+    /// multipart の本文からファイルの中身を取り出す（モックでプロフィール画像を読むためだけの簡易版）
+    static func multipartFile(_ name: String, in body: Data?) -> Data? {
+        guard let body,
+              let header = body.range(of: Data("name=\"\(name)\"".utf8)),
+              let start = body.range(of: Data("\r\n\r\n".utf8), in: header.upperBound..<body.endIndex)?.upperBound,
+              let end = body.range(of: Data("\r\n--".utf8), in: start..<body.endIndex)?.lowerBound
+        else { return nil }
+        return body.subdata(in: start..<end)
+    }
+
     func ref(_ id: String) -> ResidentRef? {
-        residents.first { $0.id == id }.map { ResidentRef(id: $0.id, displayName: $0.displayName, avatarUrl: nil) }
+        residents.first { $0.id == id }.map { ResidentRef(id: $0.id, displayName: $0.displayName, avatarUrl: $0.avatarUrl) }
     }
 
     func attribute(_ id: String) -> ResidentAttribute? {

@@ -109,7 +109,10 @@ export class D1ResidentRepository implements ResidentRepository {
     return (await this.findProfiles([id]))[0] ?? null
   }
 
-  async updateProfile(id: string, patch: { displayName?: string; bio?: string | null }): Promise<void> {
+  async updateProfile(
+    id: string,
+    patch: { displayName?: string; bio?: string | null; avatarUrl?: string | null }
+  ): Promise<void> {
     const sets: string[] = []
     const values: (string | null)[] = []
     if (patch.displayName !== undefined) {
@@ -119,6 +122,10 @@ export class D1ResidentRepository implements ResidentRepository {
     if (patch.bio !== undefined) {
       sets.push('bio = ?')
       values.push(patch.bio)
+    }
+    if (patch.avatarUrl !== undefined) {
+      sets.push('avatar_url = ?')
+      values.push(patch.avatarUrl)
     }
     if (sets.length === 0) return
     await this.db

@@ -128,8 +128,10 @@ Android で同等機能を作る場合は `Media3 Transformer`（Jetpack）が A
 - **セッションは無期限**（`expires_at` が NULL）。トークンは 32 バイトの乱数で、DB には SHA-256 ハッシュだけを保存する。
   失効させるには `/auth/logout`、または管理者が `sessions` の行を消す（退寮者などはユーザーごとに
   `DELETE FROM sessions WHERE user_id = ?`）
-- iOS は Google に直接ログイン（iOS 用 OAuth クライアント・PKCE）し、得た access token をここに送る。
-  そのため `GOOGLE_CLIENT_IDS` には **iOS 用 OAuth クライアント ID** を入れる（Web 版を作るときは Web 用の ID をカンマ区切りで追加）
+- iOS は Google に直接ログイン（iOS 用 OAuth クライアント・PKCE）し、Android は Google Play 開発者サービスの
+  AuthorizationClient（Android 用 OAuth クライアント）で access token を得て、ここに送る。
+  そのため `GOOGLE_CLIENT_IDS` には **iOS 用と Android 用の OAuth クライアント ID** をカンマ区切りで入れる
+  （Web 版を作るときは Web 用の ID も追加）
 
 ### カレッジ生図鑑（Residents）
 
@@ -157,6 +159,16 @@ Android で同等機能を作る場合は `Media3 Transformer`（Jetpack）が A
 | POST | `/coffee-chat-requests` | `{recipientId, message?}` で申請作成 |
 | GET | `/coffee-chat-requests?box=sent\|received&status=` | 送信 / 受信した申請一覧 |
 | PATCH | `/coffee-chat-requests/:id` | `{action: "accept" \| "decline" \| "cancel"}` |
+
+### プロフィール画像（実装済み）
+
+| Method | Path | 説明 |
+| --- | --- | --- |
+| PUT | `/residents/me/avatar` | multipart `{file}`（JPEG・1MB まで。iOS は正方形 512px にして送る）。R2 の `avatars/<residentId>/<uuid>.jpg` に置き、`residents.avatar_url` をその配信 URL に差し替えて `{resident}` を返す。前に上げた画像は R2 から消す |
+| DELETE | `/residents/me/avatar` | 画像を外す（`avatar_url` を null に。アプリはイニシャルの丸に戻る） |
+| GET | `/avatars/:residentId/:file` | 画像の配信。**認証なし**（`AsyncImage` などトークンを付けられない読み込み方で表示するため）。URL は推測できない uuid で、差し替えると別の URL になるので `immutable` で長くキャッシュさせる |
+
+`avatar_url` は初回ログイン時に Google のアイコンの URL が入る。差し替え・削除時に R2 から消すのは `/avatars/` の URL のときだけ。
 
 ### 写真
 
@@ -212,13 +224,14 @@ Android で同等機能を作る場合は `Media3 Transformer`（Jetpack）が A
   `daily_clips` を数えると月に何千行も読むため（D1 は読んだ行数で制限される）
 - 一覧はサムネイルだけを取り、動画は再生時に取る（みんなの動画を一覧のたびにダウンロードしないため）
 
-### プッシュ通知（APNs）
+### プッシュ通知（iOS は APNs、Android は FCM）
 
-テーブル定義: [`infrastructure/db/migrations/0008_device_tokens.sql`](infrastructure/db/migrations/0008_device_tokens.sql)
+テーブル定義: [`infrastructure/db/migrations/0008_device_tokens.sql`](infrastructure/db/migrations/0008_device_tokens.sql)、
+[`0010_fcm_device_tokens.sql`](infrastructure/db/migrations/0010_fcm_device_tokens.sql)（environment に `fcm` を追加）
 
 | Method | Path | 説明 |
 | --- | --- | --- |
-| POST | `/devices` | `{token, environment: "sandbox" \| "production"}`。アプリが起動のたびに送る（持ち主・送り先が変わったときだけ書き込む） |
+| POST | `/devices` | `{token, environment: "sandbox" \| "production" \| "fcm"}`。iOS は APNs のデバイストークン（16 進数）と sandbox / production、Android は FCM の登録トークン（大文字小文字を区別するのでそのまま保存）と fcm。アプリが起動のたびに送る（持ち主・送り先が変わったときだけ書き込む） |
 | DELETE | `/devices/:token` | ログアウト時。本人のトークンだけ消す |
 
 通知を送るきっかけ（送り先は相手だけ。操作した本人には送らない）:
@@ -231,15 +244,20 @@ Android で同等機能を作る場合は `Media3 Transformer`（Jetpack）が A
 | 気になるのマッチ | 先に like していた人 | 「〇〇さんとマッチしました」（初めてマッチしたときだけ） |
 | ひま募集への参加 | 主催者 | 「〇〇さんが「（タイトル）」に参加します」（初めて参加したときだけ） |
 
-- ユースケースは `domain/notification.ts` の `Notifier` に頼むだけで、APNs への送信（`infrastructure/push/`）は
+- ユースケースは `domain/notification.ts` の `Notifier` に頼むだけで、APNs / FCM への送信（`infrastructure/push/`）は
   レスポンスを返した後に `waitUntil` で行う。送信に失敗しても本来の処理は失敗させない
+- 宛先の environment で送り先を分ける（`PlatformPushSender`。sandbox / production は APNs、fcm は FCM）
 - APNs へはトークン認証（.p8 の鍵で署名した ES256 の JWT。50 分使い回す）。410 / BadDeviceToken のトークンは消す
+- FCM へは HTTP v1 API（`FcmSender`）。サービスアカウントの鍵で署名した RS256 の JWT を OAuth のアクセストークンに換えて使う
+  （50 分使い回す）。外部ライブラリは使わない。UNREGISTERED / 404 のトークンは消す。通知チャンネルは `default`
 - ペイロードの `screen`（`coffeeChat` / `penPal` / `likes` / `himaGathering`）で、アプリは開くタブを決める
-- 鍵（`APNS_KEY_ID` / `APNS_PRIVATE_KEY`）が未設定なら通知は送らない。設定:
+- 鍵（`APNS_KEY_ID` / `APNS_PRIVATE_KEY`、`FCM_SERVICE_ACCOUNT`）が未設定ならその OS には通知は送らない。設定:
 
 ```sh
 npx wrangler secret put APNS_KEY_ID        # Apple Developer で作った APNs 用の鍵の Key ID
 npx wrangler secret put APNS_PRIVATE_KEY   # AuthKey_XXXX.p8 の中身をそのまま貼る
+# Android: Firebase コンソール > プロジェクトの設定 > サービス アカウント >「新しい秘密鍵の生成」で得た JSON をそのまま貼る
+npx wrangler secret put FCM_SERVICE_ACCOUNT < firebase-service-account.json
 ```
 
   チーム ID（`APNS_TEAM_ID`）とバンドル ID（`APNS_TOPIC`）は `wrangler.jsonc` の vars。
@@ -307,6 +325,25 @@ PenPalThread（starter/partner + それぞれのペンネーム）──1:N─�
 レスポンスの JSON 形状は iOS のモック（`apps/ios/CollegeApp/Infrastructure/Mock/MockBackend+Social.swift`）が
 事実上の仕様になっている。実装時はそれに合わせること。
 
+### ランドリー（実装済み）
+
+テーブル定義: [`0011_laundry.sql`](infrastructure/db/migrations/0011_laundry.sql)（4 階のランドリー。男女別に
+洗濯機 S 9 台・A 4 台・乾燥機 4 台。機械の行はマイグレーションで入れる。id は旧 Web 版と同じ `men-washer-s1` など）
+
+- **自己申告式**。寮生が「開始」を押すと使用中になり、終了予定（洗濯機 60 分・乾燥機 90 分後。サーバーが決める）が入る。
+  「取り出した」で空きに戻す（本人以外も押せる）。故障はエラー・使用不可にしてコメントを付けられる
+- 「完了」は保存しない。使用中で終了予定を過ぎたものを、一覧で `finished` として返す
+- 誰が使っているかは返さない（`startedByMe` だけ。終了の通知を本人の端末に出すため）。終了の通知は端末内のローカル通知
+- 同時に押されたときは `updated_at` を見て後の方を 409 にする（上書きしない）
+- 一覧は 34 行だけなので、アプリは画面を開いている間 60 秒ごとに読み直す
+
+| Method | Path | 説明 |
+| --- | --- | --- |
+| GET | `/laundry-machines` | `{machines: [{id, room: men\|women, kind: washerS\|washerA\|dryer, number, status: available\|active\|finished\|error\|outOfOrder, finishedAt, comment, startedByMe, updatedAt}]}` |
+| POST | `/laundry-machines/:id/start` | 使い始める。空きのときだけ（それ以外は 409） |
+| POST | `/laundry-machines/:id/pickup` | 取り出した（使用中・完了 → 空き。コメントも消す） |
+| PATCH | `/laundry-machines/:id` | `{status?: available\|error\|outOfOrder, comment?: string\|null}`（コメントは 100 文字まで。空きにすると使用中の記録とコメントを消す） |
+
 ## ディレクトリ構成（DDD）
 
 ```
@@ -325,7 +362,7 @@ api/
    └─ routes/          リソースごとの Hono サブルーター
 ```
 
-iOS アプリが使うエンドポイントはすべて実装済み（認証・図鑑・属性・コヒチャ・交流機能・既存機能・イベントのクリップ）。
+iOS アプリが使うエンドポイントはすべて実装済み（認証・図鑑・属性・プロフィール画像・コヒチャ・交流機能・既存機能・日記のクリップ）。
 **未実装（`501 Not Implemented` のスタブ。`presentation/routes/_notImplemented.ts`）は、写真（`/residents/:id/photos`・
 `/residents/me/photos`）・思い出ビデオのジョブ（`/events/:eventId/memory-video`）・
 Web 版ログイン（`/auth/google/start`・`/callback`）**。
@@ -419,14 +456,19 @@ npm run typecheck
 - [x] 日記（日常用 daily_clips / イベント用との分離）のテーブル定義・API 設計・スタブ
 - [x] D1 データベースの実作成
 - [x] R2 バケットの実作成
-- [x] デプロイ（https://college-app-api.whitepenguinmatsuo.workers.dev。マイグレーション 0001〜0006 適用済み）
+- [x] デプロイ（https://college-app-api.whitepenguinmatsuo.workers.dev。マイグレーション 0001〜0009 適用済み。0010・0011 は未適用）
 - [ ] GAS のシークレット登録（`GAS_WEBAPP_URL` / `GAS_POST_SECRET`）と GAS（`services/gas`）の差し替え
 - [x] 図鑑・属性・コヒチャ・交流機能のエンドポイントの実装
 - [x] イベントのクリップの共有（`/events` の一覧・作成、`/events/:eventId/clips`。R2 に保存）
 - [x] 日記（日常）をみんなで見る（`/daily-clips`。1 日 3 本・サムネイル付き）
 - [ ] 写真・思い出ビデオのジョブのエンドポイントの実装
 - [x] プッシュ通知（`/devices`、APNs への送信。コヒチャ・文通・気になる・ひま募集）
-- [ ] APNs の鍵の登録（`APNS_KEY_ID` / `APNS_PRIVATE_KEY`）と、本物の APNs への送信の確認
+- [x] APNs の鍵の登録（`APNS_KEY_ID` / `APNS_PRIVATE_KEY`）
+- [ ] 本物の APNs への送信の確認（実機）
+- [x] Android のプッシュ通知（FCM への送信。`environment: "fcm"`。ローカル D1 で登録・削除を確認済み）
+- [ ] Firebase プロジェクトの作成と `FCM_SERVICE_ACCOUNT` の登録、本物の FCM への送信の確認
+- [ ] Android 用 OAuth クライアント ID を `GOOGLE_CLIENT_IDS` に追加
+- [x] ランドリーの使用状況（`/laundry-machines`。マイグレーション 0011。ローカル D1 で確認済み。リモートは未適用）
 - [x] 自前セッション認証（ネイティブアプリ用 `POST /auth/google`・ログアウト・`/auth/me`・`requireAuth`）
 - [ ] Web 版用の Cookie ログイン（`/auth/google/start`・`/auth/google/callback`）
 - [x] 旧 Supabase の既存機能（いまひま・招待グループ・MY EVENT）と、Next.js の `/api/events*` の移植

@@ -4,23 +4,24 @@ import SwiftUI
 struct InfoScreen: View {
     @State private var openTitle: String?
 
-    /// 設定タブの NavigationStack 内に push して表示する
+    /// 設定の NavigationStack 内に push して表示する
     var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                ForEach(CollegeInfo.sections) { section in
-                    sectionCard(section)
+        VStack(spacing: 0) {
+            InlineTopBar("各種情報")
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(CollegeInfo.sections) { section in
+                        sectionRow(section)
+                    }
                 }
+                .padding(.bottom, 32)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 32)
         }
-        .background(Theme.surface)
-        .navigationTitle("各種情報")
-        .navigationBarTitleDisplayMode(.large)
+        .background(DS.background)
+        .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func sectionCard(_ section: InfoSection) -> some View {
+    private func sectionRow(_ section: InfoSection) -> some View {
         let isOpen = openTitle == section.title
         return VStack(spacing: 0) {
             Button {
@@ -30,31 +31,31 @@ struct InfoScreen: View {
             } label: {
                 HStack(spacing: 8) {
                     Text(section.title)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Theme.textPrimary)
+                        .font(DSFont.name)
+                        .foregroundStyle(DS.text)
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
-                    DisclosureChevron(isOpen: isOpen)
+                    DisclosureChevron(isOpen: isOpen, color: DS.textMuted)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+                .padding(.horizontal, DS.screenPadding)
+                .frame(minHeight: 52)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if isOpen {
                 Text(linkified(section.body))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.textSecondary)
-                    .tint(Theme.primary)
+                    .font(DSFont.body)
+                    .lineSpacing(4)
+                    .foregroundStyle(DS.textSecondary)
+                    .tint(DS.accent)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, DS.screenPadding)
                     .padding(.bottom, 16)
             }
+            Hairline()
         }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardCornerRadius, style: .continuous))
-        .shadow(color: Theme.cardShadow, radius: 2, y: 1)
     }
 
     /// Web 版の `linkify()` 相当。本文中の http(s) URL だけを AttributedString のリンクにする。

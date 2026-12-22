@@ -18,6 +18,9 @@ export interface Env {
   APNS_PRIVATE_KEY?: string
   // 開発時に偽の APNs へ向けるとき用（.dev.vars）。本番では設定しない
   APNS_HOST?: string
+  // Android のプッシュ通知（FCM）。Firebase のサービスアカウントの JSON 鍵をそのまま `wrangler secret put` で設定する。
+  // 未設定なら Android には通知を送らない
+  FCM_SERVICE_ACCOUNT?: string
 }
 
 export type AppEnv = { Bindings: Env; Variables: { auth: AuthContext } }

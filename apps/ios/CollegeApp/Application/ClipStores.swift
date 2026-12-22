@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -100,14 +101,15 @@ final class DiaryStore {
         return ClipFileStore.dailyClipURL(clip)
     }
 
-    /// 撮影・選択した動画の先頭 2 秒を横長 720p に切り出し、サムネイルと一緒に投稿する
-    func add(source: URL, date: String) async throws {
+    /// 撮影・選択した動画の先頭 2 秒を横長 720p に切り出し、サムネイルと一緒に投稿する。
+    /// `alreadyTrimmed` はアプリ内カメラのプレビューで切り出し済みのとき（もう一度書き出さない）
+    func add(source: URL, date: String, alreadyTrimmed: Bool = false) async throws {
         guard remaining(on: date) > 0 else {
             throw APIError.message("1日に投稿できるのは\(Self.perDayMax)本までです")
         }
         let trimmed = ClipFileStore.newPendingClipURL()
         defer { ClipFileStore.delete(trimmed) }
-        try await ClipProcessing.trimToClip(source: source, destination: trimmed, size: ClipProcessing.dailySize)
+        try await Self.prepare(source: source, destination: trimmed, size: ClipProcessing.dailySize, alreadyTrimmed: alreadyTrimmed)
         let thumbnail = await ClipProcessing.thumbnailJPEG(for: trimmed)
         let durationMs = await ClipProcessing.durationMs(of: trimmed)
         let clip = try await CollegeAPI.postDailyClip(date: date, file: trimmed, thumbnail: thumbnail, durationMs: durationMs)
@@ -122,6 +124,22 @@ final class DiaryStore {
         mine.append(clip)
         clipsByDate[date]?.append(clip)
         counts[date, default: 0] += 1
+    }
+
+    /// 投稿するファイルを用意する。切り出し済みならコピーだけ、そうでなければ 2 秒・横長に書き出す
+    nonisolated static func prepare(source: URL, destination: URL, size: CGSize, alreadyTrimmed: Bool) async throws {
+        if alreadyTrimmed {
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.copyItem(at: source, to: destination)
+        } else {
+            try await ClipProcessing.trimToClip(source: source, destination: destination, size: size)
+        }
+    }
+
+    /// 表示中の月の自分のクリップ（日付順）。「この月を再生」で使う
+    func myClips(inMonth month: Date) -> [DailyClip] {
+        let prefix = String(DateUtil.dateKey(month).prefix(7))
+        return mine.filter { $0.date.hasPrefix(prefix) }.sorted { ($0.date, $0.createdAt) < ($1.date, $1.createdAt) }
     }
 
     func delete(_ clip: DailyClip) async throws {
@@ -301,10 +319,10 @@ final class EventClipsStore {
         }
     }
 
-    func add(source: URL, to event: EventSummary) async throws {
+    func add(source: URL, to event: EventSummary, alreadyTrimmed: Bool = false) async throws {
         let trimmed = ClipFileStore.newPendingClipURL()
         defer { ClipFileStore.delete(trimmed) }
-        try await ClipProcessing.trimToClip(source: source, destination: trimmed, size: ClipProcessing.eventSize)
+        try await DiaryStore.prepare(source: source, destination: trimmed, size: ClipProcessing.eventSize, alreadyTrimmed: alreadyTrimmed)
         let durationMs = await ClipProcessing.durationMs(of: trimmed)
         let clip = try await CollegeAPI.uploadEventClip(eventId: event.id, file: trimmed, durationMs: durationMs)
         // 自分で撮ったものはダウンロードし直さずにキャッシュへ移す

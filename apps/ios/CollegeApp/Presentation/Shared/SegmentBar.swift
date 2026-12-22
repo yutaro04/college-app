@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// タブ内の画面切り替え（ひま / 図鑑 / 交流タブの上部）に使うセグメント
+/// タブ内の画面切り替え（ひまタブの上部など）に使うセグメント
 protocol SegmentOption: Hashable, CaseIterable, Identifiable where AllCases: RandomAccessCollection {
     var label: String { get }
 }
@@ -16,22 +16,13 @@ extension SegmentOption where Self: RawRepresentable, RawValue == String {
     }
 }
 
+/// 旧名。中身は `UnderlineTabs`（DESIGN.md の文字タブ＋下線）。新しく書くときは `UnderlineTabs` を使う
 struct SegmentBar<Option: SegmentOption>: View {
     @Binding var selection: Option
-    /// セグメントごとの未読数などのバッジ（0 なら出さない）
     var badge: (Option) -> Int = { _ in 0 }
 
     var body: some View {
-        Picker("", selection: $selection) {
-            ForEach(Option.allCases) { option in
-                let count = badge(option)
-                Text(count > 0 ? "\(option.label) (\(count))" : option.label).tag(option)
-            }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Theme.surface)
+        UnderlineTabs(selection: $selection, scrollable: Option.allCases.count > 3, badge: badge)
     }
 }
 

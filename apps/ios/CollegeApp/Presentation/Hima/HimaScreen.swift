@@ -4,6 +4,7 @@ import SwiftUI
 struct HimaScreen: View {
     @Environment(AuthStore.self) private var auth
     @Environment(ToastCenter.self) private var toast
+    @Environment(DirectoryStore.self) private var directory
 
     @State private var store = AvailabilityStore()
     @State private var editing = false
@@ -24,33 +25,42 @@ struct HimaScreen: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if !auth.isSignedIn {
-                    LoginView()
-                } else if mode == .gather {
-                    GatheringListView()
-                } else if mode == .free {
-                    FreeSlotsView()
-                } else if store.loading {
-                    LoadingView()
-                } else if let error = store.error, store.entries.isEmpty {
-                    ErrorRetryView(message: error) { Task { await store.fetchEntries() } }
-                } else {
-                    content
+            VStack(spacing: 0) {
+                AppTopBar("ひま") {
+                    if auth.isSignedIn && mode == .now {
+                        TopBarIconButton(store.myEntry == nil ? "plus.app" : "square.and.pencil") { editing = true }
+                    }
                 }
+                if auth.isSignedIn {
+                    UnderlineTabs(selection: $mode)
+                }
+                Group {
+                    if !auth.isSignedIn {
+                        LoginView()
+                    } else if mode == .gather {
+                        GatheringListView()
+                    } else if mode == .free {
+                        FreeSlotsView()
+                    } else if store.loading {
+                        LoadingView()
+                    } else if let error = store.error, store.entries.isEmpty {
+                        ErrorRetryView(message: error) { Task { await store.fetchEntries() } }
+                    } else {
+                        content
+                    }
+                }
+                .frame(maxHeight: .infinity)
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if auth.isSignedIn { SegmentBar(selection: $mode) }
-            }
-            .background(Theme.surface)
-            .navigationTitle("ひま")
-            .navigationBarTitleDisplayMode(.large)
+            .background(DS.background)
+            .toolbar(.hidden, for: .navigationBar)
         }
         .task(id: auth.session?.user.id) {
             store.onInviteReceived = { name, message in
                 toast.show(message.isEmpty ? "\(name)さんが誘っています" : "\(name)さん: \(message)")
             }
             await store.start()
+            // ストーリー列の顔写真のため（図鑑を開く前でも）
+            if auth.isSignedIn && directory.residents.isEmpty { await directory.load() }
         }
         .onDisappear { store.stop() }
         .sheet(isPresented: $editing) {
@@ -83,31 +93,47 @@ struct HimaScreen: View {
 
     private var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                myStatusCard
+            LazyVStack(alignment: .leading, spacing: 0) {
+                storyRow
+                Hairline()
 
-                if !store.invites.isEmpty {
-                    invitesCard
+                if let mine = store.myEntry {
+                    myStatus(mine)
                 }
 
-                Text("暇な人たち")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textTertiary)
-                    .padding(.horizontal, 4)
+                if !store.invites.isEmpty {
+                    SectionHeader("あなたへの誘い") {
+                        Text("\(store.invites.count)件").font(DSFont.meta).foregroundStyle(DS.textMuted)
+                    }
+                    .padding(.top, 24)
+                    .padding(.bottom, 4)
+                    ForEach(store.invites) { invite in
+                        PostRow(name: invite.inviter_name, avatarUrl: avatarUrl(invite.inviter_id),
+                                meta: DateUtil.relativePast(invite.created_at)) {
+                            Text(invite.message.isEmpty ? "誘いが届きました" : invite.message)
+                                .font(DSFont.body)
+                                .foregroundStyle(DS.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+
+                SectionHeader("ひまな人") {
+                    if !others.isEmpty {
+                        Text("\(others.count)人").font(DSFont.meta).foregroundStyle(DS.textMuted)
+                    }
+                }
+                .padding(.top, 24)
+                .padding(.bottom, 4)
 
                 if others.isEmpty {
-                    Text("いまは誰もいません")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
+                    EmptyState("bubble.left.and.bubble.right", "いまひまな人はいません")
                 } else {
                     ForEach(others) { entry in
-                        otherCard(entry)
+                        otherRow(entry)
                     }
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .refreshable { await store.fetchEntries() }
@@ -117,109 +143,83 @@ struct HimaScreen: View {
         store.entries.filter { $0.user_id != auth.user?.id }
     }
 
-    // MARK: - カード
+    /// 図鑑に載っている顔写真（ひまの API は写真を返さないので、図鑑の一覧から引く）
+    private func avatarUrl(_ residentId: String) -> String? {
+        directory.residents.first { $0.id == residentId }?.avatarUrl
+    }
 
-    private var myStatusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("あなたのステータス")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.textTertiary)
+    // MARK: - ストーリー列
 
-            if let mine = store.myEntry {
-                Text(mine.message.isEmpty ? "暇です" : mine.message)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.textPrimary)
+    private var storyRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 12) {
+                Button { editing = true } label: {
+                    StoryAvatar(
+                        name: store.myEntry == nil ? "ひまを出す" : "あなた",
+                        url: auth.profile?.avatar_url,
+                        ringed: store.myEntry != nil,
+                        showsPlus: store.myEntry == nil
+                    )
+                }
+                .buttonStyle(PressableStyle())
+
+                ForEach(others) { entry in
+                    Button { inviteTarget = entry } label: {
+                        StoryAvatar(name: entry.display_name, url: avatarUrl(entry.user_id))
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.vertical, 12)
+        }
+    }
+
+    // MARK: - 行
+
+    private func myStatus(_ mine: AvailabilityEntry) -> some View {
+        PostRow(name: "あなた", avatarUrl: auth.profile?.avatar_url,
+                meta: DateUtil.relativeFuture(mine.expires_at), live: true) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(mine.message.isEmpty ? "ひまです" : mine.message)
+                    .font(DSFont.body)
+                    .foregroundStyle(DS.text)
                     .fixedSize(horizontal: false, vertical: true)
-
-                Text("有効期限: \(DateUtil.shortDateTime(mine.expires_at)) (\(DateUtil.relativeFuture(mine.expires_at)))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textTertiary)
-
+                Text("\(DateUtil.shortDateTime(mine.expires_at)) まで")
+                    .font(DSFont.meta)
+                    .foregroundStyle(DS.textMuted)
                 HStack(spacing: 8) {
-                    Button("編集") { editing = true }
-                        .buttonStyle(SecondaryButtonStyle())
-                    Button("取り下げ") {
+                    SecondaryButton("編集", size: .small, fullWidth: false) { editing = true }
+                    SecondaryButton("取り下げる", size: .small, fullWidth: false) {
                         Task {
                             do {
                                 try await store.clear()
-                                toast.show("ステータスを取り下げました")
+                                toast.show("ひまを取り下げました")
                             } catch {
-                                toast.show("失敗しました")
+                                toast.show("取り下げられませんでした")
                             }
                         }
                     }
-                    .buttonStyle(SecondaryButtonStyle(tint: .red))
                 }
-                .padding(.top, 4)
-            } else {
-                Button("＋ 暇を表明する") { editing = true }
-                    .buttonStyle(PrimaryButtonStyle())
             }
         }
-        .cardStyle()
     }
 
-    private var invitesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("あなたへの誘い (\(store.invites.count))")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.textTertiary)
-
-            ForEach(store.invites) { invite in
-                HStack(spacing: 10) {
-                    Rectangle()
-                        .fill(Theme.primary)
-                        .frame(width: 2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(invite.inviter_name)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Theme.textPrimary)
-                        if !invite.message.isEmpty {
-                            Text(invite.message)
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Text(DateUtil.relativePast(invite.created_at))
-                            .font(.system(size: 10))
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                    Spacer(minLength: 0)
+    private func otherRow(_ entry: AvailabilityEntry) -> some View {
+        PostRow(name: entry.display_name, avatarUrl: avatarUrl(entry.user_id),
+                meta: DateUtil.relativeFuture(entry.expires_at), live: true) {
+            VStack(alignment: .leading, spacing: 12) {
+                if !entry.message.isEmpty {
+                    Text(entry.message)
+                        .font(DSFont.body)
+                        .foregroundStyle(DS.text)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                PrimaryButton("誘う", systemImage: "paperplane", size: .small, fullWidth: false) {
+                    inviteTarget = entry
+                }
             }
         }
-        .cardStyle()
-    }
-
-    private func otherCard(_ entry: AvailabilityEntry) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(entry.display_name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer()
-                Button("誘う") { inviteTarget = entry }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Theme.primary, in: Capsule())
-                    .buttonStyle(.plain)
-            }
-
-            if !entry.message.isEmpty {
-                Text(entry.message)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Text("〜\(DateUtil.shortDateTime(entry.expires_at)) (\(DateUtil.relativeFuture(entry.expires_at)))")
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.textTertiary)
-        }
-        .cardStyle()
     }
 }
 
@@ -236,28 +236,23 @@ struct AvailabilityEditSheet: View {
     @State private var submitting = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("一言") {
-                    TextField("例: お茶しませんか？", text: $message, axis: .vertical)
-                        .lineLimit(3...6)
-                        .onChange(of: message) { _, new in
-                            if new.count > 200 { message = String(new.prefix(200)) }
-                        }
-                }
-                Section("有効期限") {
-                    DatePicker("有効期限", selection: $expiresAt, in: Date()...)
-                        .labelsHidden()
-                }
-            }
-            .navigationTitle("暇を表明")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(submitting ? "登録中..." : "登録") {
+        VStack(spacing: 0) {
+            SheetHeader(current == nil ? "ひまを出す" : "ひまを編集", closeTitle: "キャンセル")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    FieldBlock(label: "ひとこと", note: "\(message.count)/200") {
+                        DSTextField(placeholder: "例: お茶しませんか", text: $message, axis: .vertical)
+                            .lineLimit(3...6)
+                            .onChange(of: message) { _, new in
+                                if new.count > 200 { message = String(new.prefix(200)) }
+                            }
+                    }
+                    FieldBlock(label: "いつまで") {
+                        DatePicker("いつまで", selection: $expiresAt, in: Date()...)
+                            .labelsHidden()
+                            .tint(DS.accent)
+                    }
+                    PrimaryButton(submitting ? "登録中" : "ひまを出す", loading: submitting) {
                         Task {
                             submitting = true
                             let ok = await onSubmit(message, expiresAt)
@@ -267,15 +262,18 @@ struct AvailabilityEditSheet: View {
                     }
                     .disabled(submitting || expiresAt <= Date())
                 }
-            }
-            .onAppear {
-                message = current?.message ?? ""
-                if let iso = current?.expires_at, let date = ISODate.parse(iso) {
-                    expiresAt = date
-                }
+                .padding(DS.screenPadding)
             }
         }
-        .presentationDetents([.medium])
+        .background(DS.background)
+        .onAppear {
+            message = current?.message ?? ""
+            if let iso = current?.expires_at, let date = ISODate.parse(iso) {
+                expiresAt = date
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -290,31 +288,23 @@ struct InviteSheet: View {
     @State private var submitting = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if !target.message.isEmpty {
-                    Section {
+        VStack(spacing: 0) {
+            SheetHeader("\(target.display_name)さんを誘う", closeTitle: "キャンセル")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if !target.message.isEmpty {
                         Text("「\(target.message)」")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textSecondary)
+                            .font(DSFont.caption)
+                            .foregroundStyle(DS.textSecondary)
                     }
-                }
-                Section("一言") {
-                    TextField("例: カフェ行きません？", text: $message, axis: .vertical)
-                        .lineLimit(3...6)
-                        .onChange(of: message) { _, new in
-                            if new.count > 200 { message = String(new.prefix(200)) }
-                        }
-                }
-            }
-            .navigationTitle("\(target.display_name)さんを誘う")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(submitting ? "送信中..." : "送る") {
+                    FieldBlock(label: "ひとこと", note: "\(message.count)/200") {
+                        DSTextField(placeholder: "例: カフェ行きませんか", text: $message, axis: .vertical)
+                            .lineLimit(3...6)
+                            .onChange(of: message) { _, new in
+                                if new.count > 200 { message = String(new.prefix(200)) }
+                            }
+                    }
+                    PrimaryButton(submitting ? "送信中" : "送る", systemImage: "paperplane", loading: submitting) {
                         Task {
                             submitting = true
                             let ok = await onSubmit(message)
@@ -324,36 +314,41 @@ struct InviteSheet: View {
                     }
                     .disabled(submitting || message.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                .padding(DS.screenPadding)
             }
         }
-        .presentationDetents([.medium])
+        .background(DS.background)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 
-// MARK: - ボタンスタイル
+// MARK: - ボタンスタイル（DESIGN.md の主ボタン・二次ボタン。日記の画面でも使う）
 
 struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(Theme.primary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .frame(minHeight: 44)
+            .background(DS.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
-    var tint: Color = Theme.textPrimary
+    var tint: Color = DS.text
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .frame(minHeight: 36)
+            .background(DS.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }

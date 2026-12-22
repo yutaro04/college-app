@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// 日記タブ。setlog 風に毎日 2 秒を撮ってみんなで見る「日常」と、その都度作ったイベントでみんなで撮る「イベント」。
-/// 動画はどちらも横長（16:9）に固定する
+/// 日記タブ（SetLog / BeReal 風）。毎日 2 秒を撮ってみんなで見る「日常」と、その都度作ったイベントでみんなで撮る「イベント」。
+/// 撮影はアプリ内カメラ（`ClipCameraView`）、見るのはストーリー風のプレーヤー（`StoryPlayerView`）。動画はどちらも横長（16:9）
 struct DiaryScreen: View {
-    @Environment(AuthStore.self) private var auth
-
+    /// 起動引数 `-InitialSegment event` で最初に開くタブを指定できる（スクリーンショット確認用）
     @State private var mode: Mode = .initial(.daily)
     @State private var showingSettings = false
 
@@ -21,157 +20,229 @@ struct DiaryScreen: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            VStack(spacing: 0) {
+                DiaryHeader(mode: $mode) { showingSettings = true }
                 switch mode {
                 case .daily: DailyDiaryView()
                 case .event: EventClipListView()
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) { SegmentBar(selection: $mode) }
-            .background(Theme.surface)
-            .navigationTitle("日記")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
-            }
+            .background(DiaryStyle.background)
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showingSettings) { SettingsScreen() }
         }
     }
 }
 
-/// 動画の縦横比（横画面に固定）
-private let clipAspect: CGFloat = 16 / 9
+/// 日記タブの上部（タイトル・設定・日常 / イベントのタブ）。ほかのタブと同じ共通の部品（DesignSystem.swift）で組む
+private struct DiaryHeader: View {
+    @Binding var mode: DiaryScreen.Mode
+    let onSettings: () -> Void
 
-/// 日常クリップを投稿してトーストで結果を出す（今日のカードと、日付のシートから使う）
-@MainActor
-private func postDailyClip(_ url: URL, date: String, store: DiaryStore, toast: ToastCenter) async {
-    do {
-        try await store.add(source: url, date: date)
-        toast.show("投稿しました")
-    } catch {
-        toast.show(error.localizedDescription)
+    var body: some View {
+        VStack(spacing: 0) {
+            AppTopBar("日記") {
+                TopBarIconButton("gearshape", action: onSettings)
+                    .accessibilityLabel("設定")
+            }
+            UnderlineTabs(selection: $mode)
+        }
+        .background(DS.background)
     }
+}
+
+/// 全画面のプレーヤーに渡すもの（`.fullScreenCover(item:)` 用）
+private struct StorySession: Identifiable {
+    let id = UUID()
+    let items: [StoryItem]
+    var startIndex = 0
+    /// その日に撮れるなら日付（「この日に撮る」を出す）
+    var postableDate: String?
+}
+
+/// カメラを開く先（日常の日付）
+private struct CameraTarget: Identifiable {
+    let date: String
+    var id: String { date }
 }
 
 // MARK: - 日常
 
 private struct DailyDiaryView: View {
+    @Environment(AuthStore.self) private var auth
     @Environment(DiaryStore.self) private var store
     @Environment(ToastCenter.self) private var toast
 
     @State private var month = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date()))!
-    @State private var selectedDay: DaySelection?
+    @State private var story: StorySession?
+    @State private var camera: CameraTarget?
+    /// ストーリーの「この日に撮る」から、閉じたあとにカメラを開く
+    @State private var pendingCamera: CameraTarget?
     @State private var buildingReel = false
+    @State private var openingDay: String?
 
-    struct DaySelection: Identifiable {
-        let dateKey: String
-        var id: String { dateKey }
-    }
-
+    private var myId: String { auth.user?.id ?? "" }
     private var monthPrefix: String { String(DateUtil.dateKey(month).prefix(7)) }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                todayCard
-
-                HStack(spacing: 10) {
-                    stat("連続", "\(store.streak)日", icon: "flame.fill")
-                    stat("今月", "\(store.mine.filter { $0.date.hasPrefix(monthPrefix) }.count)本", icon: "film.stack")
-                    stat("合計", "\(store.mine.count)本", icon: "square.stack.3d.up.fill")
-                }
-
-                monthGrid
-
-                if let error = store.error {
-                    Text(error)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
-                }
+            VStack(alignment: .leading, spacing: 32) {
+                todaySection
+                monthSection
 
                 Button {
                     buildingReel = true
                 } label: {
-                    Label("自分の思い出ビデオを作る", systemImage: "sparkles.tv")
+                    Label("思い出ビデオを書き出す", systemImage: "square.and.arrow.up")
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(DiarySecondaryButtonStyle())
                 .disabled(store.mine.isEmpty)
+
+                if let error = store.error {
+                    Text(error)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DiaryStyle.textSecondary)
+                }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 32)
+            .padding(.top, 20)
+            .padding(.bottom, 40)
         }
+        .background(DiaryStyle.background)
         .task(id: month) { await store.load(month: month) }
         .refreshable { await store.refresh(month: month) }
-        .sheet(item: $selectedDay) { DayClipsSheet(dateKey: $0.dateKey) }
+        .fullScreenCover(item: $story, onDismiss: {
+            if let pendingCamera {
+                camera = pendingCamera
+                self.pendingCamera = nil
+            }
+        }) { session in
+            StoryPlayerView(
+                items: session.items,
+                startIndex: session.startIndex,
+                onDelete: { item in await delete(item) },
+                footer: session.postableDate.map { date in
+                    AnyView(
+                        Button {
+                            pendingCamera = CameraTarget(date: date)
+                            story = nil
+                        } label: {
+                            Label("この日に撮る（あと\(store.remaining(on: date))本）", systemImage: "camera")
+                        }
+                        .buttonStyle(DarkSecondaryButtonStyle())
+                    )
+                }
+            )
+        }
+        .fullScreenCover(item: $camera) { target in
+            ClipCameraView(outputSize: ClipProcessing.dailySize, title: dayTitle(target.date)) { url in
+                try await store.add(source: url, date: target.date, alreadyTrimmed: true)
+                toast.show("投稿しました")
+            }
+        }
         .sheet(isPresented: $buildingReel) { DailyReelSheet(month: month) }
     }
 
     // MARK: 今日
 
-    private var todayCard: some View {
+    private var todaySection: some View {
         let today = store.todayKey
         let mine = store.myClips(on: today)
+        let remaining = store.remaining(on: today)
+        let everyone = store.count(on: today)
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("今日の2秒")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Theme.textSecondary)
+            HStack(alignment: .firstTextBaseline) {
+                Text("今日")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(DiaryStyle.textPrimary)
+                Text(TimeRangeFormat.dayLabel(Date()).replacingOccurrences(of: "今日 ", with: ""))
+                    .font(.system(size: 13))
+                    .foregroundStyle(DiaryStyle.textSecondary)
                 Spacer()
-                Text("あと\(store.remaining(on: today))本 · \(TimeRangeFormat.dayLabel(Date()))")
+                Text("あと\(remaining)本")
                     .font(.system(size: 12))
-                    .foregroundStyle(Theme.textTertiary)
+                    .monospacedDigit()
+                    .foregroundStyle(DiaryStyle.textMuted)
             }
-            if mine.isEmpty {
-                Text("今日の一瞬を2秒だけ残しましょう（1日\(DiaryStore.perDayMax)本まで）。みんなの今日も見られます。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textSecondary)
-            } else {
-                HStack(spacing: 8) {
-                    ForEach(mine) { clip in
-                        DailyThumbnail(clip: clip, cornerRadius: 6)
-                            .frame(width: 96)
+
+            // 今日のいちばん新しい自分のクリップ。まだ無ければ撮る入口
+            Button {
+                if mine.isEmpty {
+                    if remaining > 0 { camera = CameraTarget(date: today) }
+                } else {
+                    Task { await openDay(today) }
+                }
+            } label: {
+                ZStack {
+                    if let latest = mine.last {
+                        DailyThumbnail(clip: latest, cornerRadius: 12)
+                            .overlay(alignment: .bottomLeading) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 12))
+                                    Text("今日の2秒 · \(mine.count)本")
+                                        .font(.system(size: 13, weight: .semibold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.black.opacity(0.45), in: Capsule())
+                                .padding(12)
+                            }
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(DiaryStyle.raised)
+                            .aspectRatio(DiaryStyle.clipAspect, contentMode: .fit)
+                            .overlay {
+                                VStack(spacing: 8) {
+                                    Image(systemName: "camera")
+                                        .font(.system(size: 32))
+                                        .foregroundStyle(DiaryStyle.textMuted)
+                                    Text("今日の一瞬を2秒だけ残す")
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(DiaryStyle.textSecondary)
+                                }
+                            }
                     }
-                    Spacer(minLength: 0)
+                }
+                .overlay {
+                    if openingDay == today { ProgressView().tint(.white) }
                 }
             }
-            if store.remaining(on: today) > 0 {
-                ClipSourceButtons { url in await postDailyClip(url, date: today, store: store, toast: toast) }
+            .buttonStyle(DiaryPressableStyle())
+
+            HStack(spacing: 8) {
+                if remaining > 0 {
+                    Button {
+                        camera = CameraTarget(date: today)
+                    } label: {
+                        Label("2秒を撮る", systemImage: "camera.fill")
+                    }
+                    .buttonStyle(DiaryPrimaryButtonStyle())
+                }
+                Button {
+                    Task { await openDay(today) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.2")
+                        Text("みんなの今日")
+                        Text("\(everyone)")
+                            .monospacedDigit()
+                            .foregroundStyle(DiaryStyle.textSecondary)
+                    }
+                }
+                .buttonStyle(DiarySecondaryButtonStyle())
+                .disabled(everyone == 0 && mine.isEmpty)
             }
-            Button {
-                selectedDay = DaySelection(dateKey: today)
-            } label: {
-                Label("みんなの今日を見る（\(store.count(on: today))本）", systemImage: "person.3.sequence")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(SecondaryButtonStyle())
+
+            Text("連続 \(store.streak)日 · 今月 \(store.mine.filter { $0.date.hasPrefix(monthPrefix) }.count)本 · 合計 \(store.mine.count)本")
+                .font(.system(size: 13))
+                .monospacedDigit()
+                .foregroundStyle(DiaryStyle.textSecondary)
         }
-        .cardStyle()
     }
 
-    private func stat(_ label: String, _ value: String, icon: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 14))
-                .foregroundStyle(Theme.primary)
-            Text(value)
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(Theme.textPrimary)
-            Text(label)
-                .font(.system(size: 10))
-                .foregroundStyle(Theme.textTertiary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    // MARK: カレンダー
+    // MARK: 月のカレンダー
 
     private var monthDays: [Date?] {
         let cal = Calendar.current
@@ -181,246 +252,234 @@ private struct DailyDiaryView: View {
         return Array(repeating: nil, count: leading) + days
     }
 
-    private var monthGrid: some View {
-        VStack(spacing: 10) {
-            HStack {
+    private var isCurrentMonth: Bool { Calendar.current.isDate(month, equalTo: Date(), toGranularity: .month) }
+
+    private var monthSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 4) {
                 Button {
                     month = Calendar.current.date(byAdding: .month, value: -1, to: month)!
                 } label: {
-                    Image(systemName: "chevron.left")
+                    Image(systemName: "chevron.left").frame(width: 32, height: 32)
                 }
-                Spacer()
+                .accessibilityLabel("前の月")
                 Text(month.formatted(.dateTime.year().month(.wide).locale(Locale(identifier: "ja_JP"))))
-                    .font(.system(size: 15, weight: .bold))
-                Spacer()
+                    .font(.system(size: 17, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(DiaryStyle.textPrimary)
                 Button {
                     month = Calendar.current.date(byAdding: .month, value: 1, to: month)!
                 } label: {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.right").frame(width: 32, height: 32)
                 }
-                .disabled(Calendar.current.isDate(month, equalTo: Date(), toGranularity: .month))
+                .disabled(isCurrentMonth)
+                .opacity(isCurrentMonth ? 0.3 : 1)
+                .accessibilityLabel("次の月")
+                Spacer()
+                Button {
+                    playMonth()
+                } label: {
+                    Label("この月を再生", systemImage: "play.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(DiaryStyle.raised, in: Capsule())
+                }
+                .buttonStyle(DiaryPressableStyle())
+                .disabled(store.myClips(inMonth: month).isEmpty)
+                .opacity(store.myClips(inMonth: month).isEmpty ? 0.4 : 1)
             }
-            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(DiaryStyle.textPrimary)
+            .font(.system(size: 15, weight: .semibold))
 
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 7)
-            LazyVGrid(columns: columns, spacing: 3) {
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
+            LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(AppConstants.dayNames, id: \.self) { name in
                     Text(name)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(DiaryStyle.textMuted)
+                        .frame(height: 20)
                 }
                 ForEach(Array(monthDays.enumerated()), id: \.offset) { _, day in
                     if let day {
                         dayCell(day)
                     } else {
-                        Color.clear.aspectRatio(clipAspect, contentMode: .fit)
+                        Color.clear.aspectRatio(1, contentMode: .fit)
                     }
                 }
             }
-            HStack(spacing: 12) {
-                Label("自分の投稿", systemImage: "photo")
-                Label("数字はみんなの本数", systemImage: "number")
-            }
-            .font(.system(size: 10))
-            .foregroundStyle(Theme.textTertiary)
+
+            Text("写真は自分の2秒、右下の数字はみんなの本数")
+                .font(.system(size: 12))
+                .foregroundStyle(DiaryStyle.textMuted)
         }
-        .cardStyle(padding: 12)
     }
 
-    /// 横長のマス。自分の投稿があればそのサムネイル、無くてもみんなの投稿があれば色を付け、右下にみんなの本数を出す
+    /// 正方形のマス。自分の投稿があればそのサムネイル、右下にみんなの本数
     private func dayCell(_ day: Date) -> some View {
         let key = DateUtil.dateKey(day)
-        let isFuture = day > Date()
-        let isToday = Calendar.current.isDateInToday(day)
-        let mine = store.myClips(on: key).first
+        let isFuture = key > store.todayKey
+        let isToday = key == store.todayKey
+        let mine = store.myClips(on: key).last
         let count = store.count(on: key)
         return Button {
-            selectedDay = DaySelection(dateKey: key)
+            Task { await openDay(key) }
         } label: {
             ZStack {
                 if let mine {
-                    DailyThumbnail(clip: mine, cornerRadius: 4)
+                    Color.clear
+                        .overlay { DailyThumbnail(clip: mine, cornerRadius: 0, fill: true) }
+                        .clipped()
                 } else {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(count > 0 ? Theme.primary.opacity(0.18) : Color(.tertiarySystemFill).opacity(isFuture ? 0.4 : 1))
+                    DiaryStyle.raised.opacity(isFuture ? 0.4 : 1)
                 }
             }
-            .aspectRatio(clipAspect, contentMode: .fit)
+            .aspectRatio(1, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(alignment: .topLeading) {
-                Text("\(Calendar.current.component(.day, from: day))")
-                    .font(.system(size: 9, weight: isToday ? .heavy : .semibold))
-                    .foregroundStyle(mine != nil ? .white : (isToday ? Theme.primary : Theme.textTertiary))
-                    .shadow(color: .black.opacity(mine != nil ? 0.6 : 0), radius: 1.5)
-                    .padding(.horizontal, 3)
+                HStack(spacing: 3) {
+                    Text("\(Calendar.current.component(.day, from: day))")
+                        .font(.system(size: 12, weight: isToday ? .semibold : .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(mine != nil ? .white : (isToday ? DiaryStyle.textPrimary : DiaryStyle.textSecondary))
+                        .shadow(color: .black.opacity(mine != nil ? 0.5 : 0), radius: 2)
+                    if isToday {
+                        Circle().fill(DiaryStyle.accent).frame(width: 6, height: 6)
+                    }
+                }
+                .padding(4)
             }
             .overlay(alignment: .bottomTrailing) {
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 3)
-                        .background(Theme.primary, in: Capsule())
-                        .padding(2)
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(mine != nil ? .white : DiaryStyle.textSecondary)
+                        .padding(.horizontal, 4)
+                        .background {
+                            if mine != nil { Capsule().fill(Color.black.opacity(0.5)) }
+                        }
+                        .padding(3)
                 }
             }
+            .overlay {
+                if openingDay == key { ProgressView().controlSize(.small) }
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .stroke(isToday ? Theme.primary : .clear, lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(isToday ? DiaryStyle.textPrimary : .clear, lineWidth: 2)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DiaryPressableStyle())
         .disabled(isFuture)
+    }
+
+    // MARK: 開く
+
+    private func dayTitle(_ key: String) -> String {
+        DateUtil.date(fromKey: key).map(TimeRangeFormat.dayLabel) ?? key
+    }
+
+    private func canPost(_ key: String) -> Bool {
+        key <= store.todayKey && store.remaining(on: key) > 0
+    }
+
+    /// その日のみんなのクリップをストーリーで流す。1 本も無ければ、撮れる日ならカメラを開く
+    private func openDay(_ key: String) async {
+        openingDay = key
+        await store.loadDay(key)
+        openingDay = nil
+        let clips = (store.clipsByDate[key] ?? []).sorted { $0.createdAt < $1.createdAt }
+        guard !clips.isEmpty else {
+            if canPost(key) {
+                camera = CameraTarget(date: key)
+            } else {
+                toast.show("この日のクリップはありません")
+            }
+            return
+        }
+        let items = clips.map { clip in
+            StoryItem(
+                id: clip.id,
+                author: clip.author,
+                title: clip.residentId == myId ? "あなた" : clip.author.displayName,
+                subtitle: "\(dayTitle(key)) \(timeLabel(clip.createdAt))",
+                isMine: clip.residentId == myId,
+                load: { await store.prepareVideo(clip) }
+            )
+        }
+        story = StorySession(items: items, postableDate: canPost(key) ? key : nil)
+    }
+
+    /// 表示中の月の自分のクリップを日付順に続けて流す
+    private func playMonth() {
+        let clips = store.myClips(inMonth: month)
+        guard !clips.isEmpty else { return }
+        let items = clips.map { clip in
+            StoryItem(
+                id: clip.id,
+                author: clip.author,
+                title: dayTitle(clip.date),
+                subtitle: timeLabel(clip.createdAt),
+                isMine: true,
+                load: { await store.prepareVideo(clip) }
+            )
+        }
+        story = StorySession(items: items)
+    }
+
+    private func timeLabel(_ iso: String) -> String {
+        guard let date = ISODate.parse(iso) else { return "" }
+        return date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ja_JP")))
+    }
+
+    private func delete(_ item: StoryItem) async -> Bool {
+        guard let clip = store.mine.first(where: { $0.id == item.id }) else { return false }
+        do {
+            try await store.delete(clip)
+            toast.show("削除しました")
+            return true
+        } catch {
+            toast.show(error.localizedDescription)
+            return false
+        }
     }
 }
 
-/// 日常クリップのサムネイル（サーバーから取った JPEG）。まだ無ければ灰色
+/// 日常クリップのサムネイル（サーバーから取った JPEG）。まだ無ければ一段上の面
 private struct DailyThumbnail: View {
     let clip: DailyClip
     var cornerRadius: CGFloat = 8
+    /// 枠いっぱいに切り抜く（カレンダーのマス用）。false なら 16:9 の枠を作る
+    var fill = false
 
     @Environment(DiaryStore.self) private var store
 
     var body: some View {
-        // 形は 16:9 の枠で決め、画像は枠に合わせて切り抜く（縦長で撮られた古いクリップでもマスが伸びないように）
-        Color(.tertiarySystemFill)
-            .aspectRatio(clipAspect, contentMode: .fit)
-            .overlay {
-                if let url = store.thumbnailURL(clip), let image = UIImage(contentsOfFile: url.path) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    }
-}
-
-/// ある日のみんなのクリップ。自分の分は消せる（消すと枠が戻る）。枠が残っていれば投稿できる
-private struct DayClipsSheet: View {
-    let dateKey: String
-
-    @Environment(AuthStore.self) private var auth
-    @Environment(DiaryStore.self) private var store
-    @Environment(ToastCenter.self) private var toast
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var playing: PlayingClip?
-    @State private var preparing: String?
-
-    struct PlayingClip: Identifiable {
-        let clip: DailyClip
-        let url: URL
-        var id: String { clip.id }
-    }
-
-    private var title: String {
-        DateUtil.date(fromKey: dateKey).map(TimeRangeFormat.dayLabel) ?? dateKey
-    }
-
-    private var clips: [DailyClip] { store.clipsByDate[dateKey] ?? [] }
-    private var myId: String { auth.user?.id ?? "" }
-    private var canPost: Bool { dateKey <= store.todayKey && store.remaining(on: dateKey) > 0 }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if canPost {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("この日に投稿（あと\(store.remaining(on: dateKey))本）")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Theme.textTertiary)
-                            ClipSourceButtons { url in await postDailyClip(url, date: dateKey, store: store, toast: toast) }
-                        }
-                        .cardStyle()
-                    }
-
-                    Text("みんなの2秒 (\(clips.count))")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
-                        .padding(.horizontal, 4)
-
-                    if clips.isEmpty, !store.loadingDay {
-                        Text("この日のクリップはまだありません")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.textTertiary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
-                    }
-
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
-                        ForEach(clips) { clip in
-                            Button {
-                                Task { await play(clip) }
-                            } label: {
-                                DailyThumbnail(clip: clip)
-                                    .overlay(alignment: .bottomLeading) {
-                                        Text(clip.residentId == myId ? "あなた" : clip.author.displayName)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(.white)
-                                            .shadow(color: .black.opacity(0.6), radius: 2)
-                                            .padding(6)
-                                    }
-                                    .overlay {
-                                        if preparing == clip.id { ProgressView().tint(.white) }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .padding(16)
-            }
-            .background(Theme.surface)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる") { dismiss() }
-                }
-            }
-            .overlay {
-                if store.loadingDay { ProgressView() }
-            }
-            .task { await store.loadDay(dateKey) }
-            .refreshable { await store.loadDay(dateKey) }
-            .sheet(item: $playing) { item in
-                VideoPlayerSheet(
-                    url: item.url,
-                    title: item.clip.residentId == myId ? "あなた" : item.clip.author.displayName,
-                    extraActions: item.clip.residentId == myId ? AnyView(
-                        Button("自分のクリップを削除", role: .destructive) {
-                            Task { await delete(item.clip) }
-                        }
-                        .font(.system(size: 13))
-                    ) : nil
-                )
-            }
-        }
-    }
-
-    private func play(_ clip: DailyClip) async {
-        preparing = clip.id
-        defer { preparing = nil }
-        if let url = await store.prepareVideo(clip) {
-            playing = PlayingClip(clip: clip, url: url)
+        if fill {
+            image
         } else {
-            toast.show("動画を読み込めませんでした")
+            // 形は 16:9 の枠で決め、画像は枠に合わせて切り抜く（縦長で撮られた古いクリップでもマスが伸びないように）
+            DiaryStyle.raised
+                .aspectRatio(DiaryStyle.clipAspect, contentMode: .fit)
+                .overlay { image }
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
     }
 
-    private func delete(_ clip: DailyClip) async {
-        do {
-            try await store.delete(clip)
-            playing = nil
-            toast.show("削除しました")
-        } catch {
-            toast.show(error.localizedDescription)
+    @ViewBuilder
+    private var image: some View {
+        if let url = store.thumbnailURL(clip), let image = UIImage(contentsOfFile: url.path) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            DiaryStyle.raised
         }
     }
 }
 
-/// 日常の思い出ビデオ（自分のクリップ。期間 + 任意の音源）
+/// 日常の思い出ビデオ（自分のクリップ。期間 + 任意の音源）を書き出して共有する
 private struct DailyReelSheet: View {
     let month: Date
 
@@ -443,8 +502,8 @@ private struct DailyReelSheet: View {
                     DatePicker("から", selection: $start, displayedComponents: .date)
                     DatePicker("まで", selection: $end, in: start..., displayedComponents: .date)
                     Text("自分の\(count)本 · 約\(Int(Double(count) * ClipProcessing.clipSeconds))秒の動画になります")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DiaryStyle.textSecondary)
                 }
                 Section("音楽（任意）") {
                     MusicPickerButton(music: $music)
@@ -454,7 +513,7 @@ private struct DailyReelSheet: View {
                         Task { await compose() }
                     } label: {
                         if composing {
-                            HStack { ProgressView(); Text("書き出し中…") }
+                            HStack { ProgressView(); Text("書き出し中") }
                         } else {
                             Text("作る")
                         }
@@ -509,63 +568,55 @@ private struct EventClipListView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("イベントを作って、みんなで2秒ずつ撮り、1本の思い出ビデオにしましょう")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 4)
-
-                Button {
-                    creating = true
-                } label: {
-                    Label("イベントを作る", systemImage: "plus")
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Button {
+                        creating = true
+                    } label: {
+                        Label("イベントを作る", systemImage: "plus")
+                    }
+                    .buttonStyle(DiaryPrimaryButtonStyle())
+                    Text("イベントを作って、みんなで2秒ずつ撮り、1本の思い出ビデオにします")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DiaryStyle.textSecondary)
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+                .padding(.bottom, 12)
 
                 if store.events.isEmpty, !store.loadingEvents {
-                    Text("まだイベントはありません")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
+                    VStack(spacing: 8) {
+                        Image(systemName: "film.stack")
+                            .font(.system(size: 32))
+                            .foregroundStyle(DiaryStyle.textMuted)
+                        Text("まだイベントはありません")
+                            .font(.system(size: 15))
+                            .foregroundStyle(DiaryStyle.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
                 }
 
                 ForEach(store.events) { event in
                     NavigationLink {
                         EventClipsView(event: event)
                     } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(event.title)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Theme.textPrimary)
-                                    .lineLimit(1)
-                                Text(DateUtil.date(fromKey: event.eventDate).map(TimeRangeFormat.dayLabel) ?? event.eventDate)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Theme.textTertiary)
-                            }
-                            Spacer()
-                            Label("\(store.count(for: event))", systemImage: "film")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Theme.textSecondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                        .cardStyle(padding: 14)
+                        DiaryEventRow(event: event, count: store.count(for: event))
                     }
                     .buttonStyle(.plain)
+                    Rectangle().fill(DiaryStyle.hairline).frame(height: 0.5).padding(.leading, 80)
                 }
 
                 if let error = store.error {
                     Text(error)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DiaryStyle.textSecondary)
+                        .padding(16)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 32)
+            .padding(.bottom, 40)
         }
+        .background(DiaryStyle.background)
         .overlay {
             if store.loadingEvents { ProgressView() }
         }
@@ -575,6 +626,48 @@ private struct EventClipListView: View {
             CreateEventSheet { event in opened = event }
         }
         .navigationDestination(item: $opened) { EventClipsView(event: $0) }
+    }
+}
+
+/// イベントの行（左に日付のブロック、右に名前と本数）
+private struct DiaryEventRow: View {
+    let event: EventSummary
+    let count: Int
+
+    private var date: Date? { DateUtil.date(fromKey: event.eventDate) }
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(spacing: 0) {
+                Text(date.map { "\(Calendar.current.component(.month, from: $0))月" } ?? "")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DiaryStyle.textSecondary)
+                Text(date.map { "\(Calendar.current.component(.day, from: $0))" } ?? "")
+                    .font(.system(size: 17, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(DiaryStyle.textPrimary)
+            }
+            .frame(width: 48, height: 48)
+            .background(DiaryStyle.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(event.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DiaryStyle.textPrimary)
+                    .lineLimit(1)
+                Text(count == 0 ? "まだクリップはありません" : "\(count)本のクリップ")
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(DiaryStyle.textMuted)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13))
+                .foregroundStyle(DiaryStyle.textMuted)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 }
 
@@ -596,7 +689,7 @@ private struct CreateEventSheet: View {
         NavigationStack {
             Form {
                 Section("イベント名") {
-                    TextField("例: 屋上BBQ", text: $title)
+                    TextField("例：屋上BBQ", text: $title)
                 }
                 Section {
                     DatePicker("日付", selection: $date, displayedComponents: .date)
@@ -638,119 +731,138 @@ struct EventClipsView: View {
     @Environment(EventClipsStore.self) private var store
     @Environment(ToastCenter.self) private var toast
 
-    @State private var playing: EventClip?
+    @State private var story: StorySession?
+    @State private var showingCamera = false
     @State private var music: URL?
     @State private var composing = false
     @State private var output: ExportedVideo?
 
-    private var clips: [EventClip] { store.clips(for: event) }
+    private var clips: [EventClip] { store.clips(for: event).sorted { $0.createdAt < $1.createdAt } }
     /// 思い出ビデオに使える（ダウンロード済みの）本数
     private var readyCount: Int { clips.filter { store.localURL($0) != nil }.count }
     private var myId: String { auth.user?.id ?? "" }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(event.title)
-                        .font(.system(size: 18, weight: .bold))
-                    Text(DateUtil.date(fromKey: event.eventDate).map(TimeRangeFormat.dayLabel) ?? event.eventDate)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
+            VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(event.title)
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(DiaryStyle.textPrimary)
+                            .lineLimit(2)
+                        Text(DateUtil.date(fromKey: event.eventDate).map(TimeRangeFormat.dayLabel) ?? event.eventDate)
+                            .font(.system(size: 13))
+                            .foregroundStyle(DiaryStyle.textSecondary)
+                    }
+                    Button {
+                        showingCamera = true
+                    } label: {
+                        Label("2秒を撮る", systemImage: "camera.fill")
+                    }
+                    .buttonStyle(DiaryPrimaryButtonStyle())
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("あなたも2秒を投稿")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
-                    ClipSourceButtons { url in
-                        do {
-                            try await store.add(source: url, to: event)
-                            toast.show("投稿しました")
-                        } catch {
-                            toast.show(error.localizedDescription)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("みんなのクリップ")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(DiaryStyle.textPrimary)
+                        Text("\(clips.count)")
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(DiaryStyle.textMuted)
+                        Spacer()
+                        if readyCount > 0 {
+                            Button {
+                                open(at: 0)
+                            } label: {
+                                Label("続けて再生", systemImage: "play.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 32)
+                                    .background(DiaryStyle.raised, in: Capsule())
+                            }
+                            .buttonStyle(DiaryPressableStyle())
+                            .foregroundStyle(DiaryStyle.textPrimary)
                         }
                     }
-                }
-                .cardStyle()
 
-                Text("みんなのクリップ (\(clips.count))")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textTertiary)
-                    .padding(.horizontal, 4)
-
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
-                    ForEach(clips) { clip in
-                        Button {
-                            playing = clip
-                        } label: {
-                            thumbnail(clip)
-                                .aspectRatio(clipAspect, contentMode: .fit)
-                                .overlay(alignment: .bottomLeading) {
-                                    Text(authorName(clip))
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .shadow(color: .black.opacity(0.6), radius: 2)
-                                        .padding(6)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(store.localURL(clip) == nil)
+                    if clips.isEmpty, !store.loading {
+                        Text("まだクリップはありません。最初の2秒を撮りましょう")
+                            .font(.system(size: 15))
+                            .foregroundStyle(DiaryStyle.textSecondary)
+                            .padding(.vertical, 16)
                     }
-                }
 
-                if let error = store.error {
-                    Text(error)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
-                        .padding(.horizontal, 4)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 2), spacing: 4) {
+                        ForEach(Array(clips.enumerated()), id: \.element.id) { offset, clip in
+                            Button {
+                                open(at: offset)
+                            } label: {
+                                thumbnail(clip)
+                                    .aspectRatio(DiaryStyle.clipAspect, contentMode: .fit)
+                                    .overlay(alignment: .bottomLeading) {
+                                        Text(authorName(clip))
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .shadow(color: .black.opacity(0.6), radius: 2)
+                                            .padding(6)
+                                    }
+                            }
+                            .buttonStyle(DiaryPressableStyle())
+                            .disabled(store.localURL(clip) == nil)
+                        }
+                    }
+
+                    if let error = store.error {
+                        Text(error)
+                            .font(.system(size: 13))
+                            .foregroundStyle(DiaryStyle.textSecondary)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("思い出ビデオ")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(DiaryStyle.textPrimary)
                     MusicPickerButton(music: $music, required: true)
                     Button {
                         Task { await compose() }
                     } label: {
                         if composing {
-                            HStack { ProgressView().tint(.white); Text("書き出し中…") }
+                            HStack(spacing: 8) { ProgressView().tint(.white); Text("書き出し中") }
                         } else {
-                            Label("\(readyCount)本をつなげて作る", systemImage: "sparkles.tv")
+                            Text("\(readyCount)本をつなげて作る")
                         }
                     }
-                    .buttonStyle(PrimaryButtonStyle())
+                    .buttonStyle(DiaryPrimaryButtonStyle())
                     .disabled(composing || readyCount == 0 || music == nil)
-                    .opacity(readyCount == 0 || music == nil ? 0.5 : 1)
                 }
-                .cardStyle()
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 32)
+            .padding(.top, 8)
+            .padding(.bottom, 40)
         }
-        .background(Theme.surface)
+        .background(DiaryStyle.background)
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
             if store.loading {
-                ProgressView("クリップを読み込み中…")
+                ProgressView("クリップを読み込み中")
                     .padding(20)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .task { await store.load(event) }
         .refreshable { await store.load(event) }
-        .sheet(item: $playing) { clip in
-            if let url = store.localURL(clip) {
-                VideoPlayerSheet(
-                    url: url, title: authorName(clip),
-                    extraActions: clip.residentId == myId ? AnyView(
-                        Button("自分のクリップを削除", role: .destructive) {
-                            Task { await delete(clip) }
-                        }
-                        .font(.system(size: 13))
-                    ) : nil
-                )
+        .fullScreenCover(item: $story) { session in
+            StoryPlayerView(items: session.items, startIndex: session.startIndex) { item in
+                await delete(item)
             }
+        }
+        .clipCamera(isPresented: $showingCamera, size: ClipProcessing.eventSize, title: event.title) { url in
+            try await store.add(source: url, to: event, alreadyTrimmed: true)
+            toast.show("投稿しました")
         }
         .sheet(item: $output) { video in
             VideoPlayerSheet(url: video.url, title: "思い出ビデオ")
@@ -761,10 +873,10 @@ struct EventClipsView: View {
     @ViewBuilder
     private func thumbnail(_ clip: EventClip) -> some View {
         if let url = store.localURL(clip) {
-            ClipThumbnail(url: url)
+            ClipThumbnail(url: url, cornerRadius: 6)
         } else {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(.tertiarySystemFill))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(DiaryStyle.raised)
                 .overlay { ProgressView() }
         }
     }
@@ -773,13 +885,33 @@ struct EventClipsView: View {
         clip.residentId == myId ? "あなた" : clip.author.displayName
     }
 
-    private func delete(_ clip: EventClip) async {
+    /// ダウンロード済みのクリップをストーリーで流す（押したものから）
+    private func open(at offset: Int) {
+        let ready = clips.filter { store.localURL($0) != nil }
+        guard !ready.isEmpty else { return }
+        let start = clips.indices.contains(offset) ? (ready.firstIndex { $0.id == clips[offset].id } ?? 0) : 0
+        let items = ready.map { clip in
+            StoryItem(
+                id: clip.id,
+                author: clip.author,
+                title: authorName(clip),
+                subtitle: event.title,
+                isMine: clip.residentId == myId,
+                load: { store.localURL(clip) }
+            )
+        }
+        story = StorySession(items: items, startIndex: start)
+    }
+
+    private func delete(_ item: StoryItem) async -> Bool {
+        guard let clip = clips.first(where: { $0.id == item.id }) else { return false }
         do {
             try await store.delete(clip)
-            playing = nil
             toast.show("削除しました")
+            return true
         } catch {
             toast.show(error.localizedDescription)
+            return false
         }
     }
 

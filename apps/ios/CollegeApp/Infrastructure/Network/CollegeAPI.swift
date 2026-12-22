@@ -103,6 +103,22 @@ enum CollegeAPI {
         return body.resident
     }
 
+    /// PUT /residents/me/avatar — 正方形の JPEG を multipart で送ってプロフィール画像を差し替える
+    static func uploadMyAvatar(jpeg: Data) async throws -> Resident {
+        struct Response: Decodable { let resident: Resident }
+        var form = MultipartForm()
+        form.addFile("file", filename: "avatar.jpg", contentType: "image/jpeg", data: jpeg)
+        let body: Response = try await send(path: "/residents/me/avatar", method: "PUT", upload: form.finish())
+        return body.resident
+    }
+
+    /// DELETE /residents/me/avatar — プロフィール画像を外す（イニシャルの丸に戻る）
+    static func deleteMyAvatar() async throws -> Resident {
+        struct Response: Decodable { let resident: Resident }
+        let body: Response = try await send(path: "/residents/me/avatar", method: "DELETE")
+        return body.resident
+    }
+
     // MARK: - 属性
 
     /// GET /attribute-categories

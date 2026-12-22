@@ -1,55 +1,80 @@
 import SwiftUI
 
-/// 交流タブ。コーヒーチャット / 気になる / 匿名文通
+/// 交流タブ。図鑑 / コヒチャ / 気になる / 文通 / おすすめ店 / 誘って。
+/// 6 つあるので、文字のタブ＋下線を横にスクロールさせて切り替える（DESIGN.md）。
+/// 選んでいるタブは `RootView` が持つ（通知を開いたときにそのタブを選ぶため）
 struct ConnectScreen: View {
     @Environment(AuthStore.self) private var auth
     @Environment(CoffeeChatStore.self) private var coffeeChat
-    @Environment(LikesStore.self) private var likes
     @Environment(PenPalStore.self) private var penPal
 
-    @State private var mode: Mode = .initial(.coffeeChat)
+    @Binding var mode: Mode
+    @State private var showMyProfile = false
 
     enum Mode: String, SegmentOption {
-        case coffeeChat, likes, penPal
+        case directory, coffeeChat, likes, penPal, recommendations, wishes
 
         var label: String {
             switch self {
+            case .directory: return "図鑑"
             case .coffeeChat: return "コヒチャ"
             case .likes: return "気になる"
             case .penPal: return "文通"
+            case .recommendations: return "おすすめ店"
+            case .wishes: return "誘って"
             }
         }
     }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if !auth.isSignedIn {
-                    LoginView()
-                } else {
-                    switch mode {
-                    case .coffeeChat: CoffeeChatListView()
-                    case .likes: LikesView()
-                    case .penPal: PenPalListView()
+            VStack(spacing: 0) {
+                AppTopBar("交流") {
+                    if auth.isSignedIn {
+                        NavigationLink { MyDirectoryProfileView() } label: {
+                            Avatar(name: auth.profile?.display_name ?? "", url: auth.profile?.avatar_url, size: 28)
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityLabel("自分のプロフィール")
                     }
                 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
                 if auth.isSignedIn {
-                    SegmentBar(selection: $mode) { option in
+                    UnderlineTabs(selection: $mode, scrollable: true) { option in
                         switch option {
                         case .coffeeChat: return coffeeChat.pendingReceivedCount
-                        case .likes: return 0
                         case .penPal: return penPal.unreadCount
+                        default: return 0
                         }
                     }
                 }
+                Group {
+                    if !auth.isSignedIn {
+                        LoginView()
+                    } else {
+                        switch mode {
+                        case .directory: DirectoryPeopleView()
+                        case .coffeeChat: CoffeeChatListView()
+                        case .likes: LikesView()
+                        case .penPal: PenPalListView()
+                        case .recommendations: RecommendationsListView()
+                        case .wishes: InviteWishesListView()
+                        }
+                    }
+                }
+                .frame(maxHeight: .infinity)
             }
-            .background(Theme.surface)
-            .navigationTitle("交流")
-            .navigationBarTitleDisplayMode(.large)
+            .background(DS.background)
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
+}
+
+/// 受け取った / 送った
+private enum CoffeeChatBox: String, SegmentOption {
+    case received, sent
+
+    var label: String { self == .received ? "受け取った" : "送った" }
+    var api: CollegeAPI.Box { self == .received ? .received : .sent }
 }
 
 /// コーヒーチャット申請の受信箱 / 送信箱
@@ -58,7 +83,7 @@ struct CoffeeChatListView: View {
     @Environment(CoffeeChatStore.self) private var store
     @Environment(ToastCenter.self) private var toast
 
-    @State private var box: CollegeAPI.Box = .received
+    @State private var box: CoffeeChatBox = .received
 
     var body: some View {
         Group {
@@ -77,26 +102,25 @@ struct CoffeeChatListView: View {
 
     private var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("", selection: $box) {
-                    Text(store.pendingReceivedCount > 0 ? "受け取った (\(store.pendingReceivedCount))" : "受け取った")
-                        .tag(CollegeAPI.Box.received)
-                    Text("送った").tag(CollegeAPI.Box.sent)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                // 受け取った / 送ったは、小さなチップで切り替える（上のタブと二重にしないため）
+                HStack(spacing: 8) {
+                    ForEach(CoffeeChatBox.allCases) { option in
+                        Button { box = option } label: {
+                            TagChip(
+                                title: option == .received && store.pendingReceivedCount > 0
+                                    ? "\(option.label) \(store.pendingReceivedCount)" : option.label,
+                                selected: box == option
+                            )
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
                 }
-                .pickerStyle(.segmented)
-                .padding(.bottom, 4)
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.vertical, 12)
 
                 if requests.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "cup.and.saucer")
-                            .font(.system(size: 32))
-                            .foregroundStyle(Theme.textTertiary)
-                        Text(box == .received ? "まだ申請は届いていません" : "図鑑から気になる人を誘ってみましょう")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 48)
+                    EmptyState("cup.and.saucer", box == .received ? "まだ申請は届いていません" : "図鑑から気になる人を誘ってみましょう")
                 } else {
                     ForEach(requests) { request in
                         RequestCard(request: request, myId: auth.user?.id ?? "") { action in
@@ -105,7 +129,6 @@ struct CoffeeChatListView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .refreshable { await store.load() }
@@ -115,7 +138,7 @@ struct CoffeeChatListView: View {
         do {
             try await store.respond(request, action: action)
             switch action {
-            case .accept: toast.show("承諾しました。日程を相談しましょう！")
+            case .accept: toast.show("承諾しました。日程を相談しましょう")
             case .decline: toast.show("今回は見送りました")
             case .cancel: toast.show("申請を取り消しました")
             }
@@ -136,56 +159,49 @@ private struct RequestCard: View {
     private var isReceived: Bool { request.recipientId == myId }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            NavigationLink {
-                ResidentDetailView(residentId: counterpart.id)
-            } label: {
-                HStack(spacing: 12) {
-                    counterpart.avatar(size: 44)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(counterpart.displayName)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.textPrimary)
-                        Text(DateUtil.relativePast(request.createdAt))
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                    Spacer()
-                    StatusBadge(status: request.status)
+        PostRow(name: counterpart.displayName, avatarUrl: counterpart.avatarUrl,
+                meta: DateUtil.relativePast(request.createdAt), live: isReceived && request.status == .pending) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(isReceived ? "コヒチャの申請が届きました" : "コヒチャを申し込みました")
+                    .font(DSFont.caption)
+                    .foregroundStyle(DS.textSecondary)
+                if let message = request.message, !message.isEmpty {
+                    Text(message)
+                        .font(DSFont.body)
+                        .foregroundStyle(DS.text)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            .buttonStyle(.plain)
 
-            if let message = request.message, !message.isEmpty {
-                Text(message)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.textPrimary)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-
-            if request.status == .pending {
-                if isReceived {
-                    HStack(spacing: 8) {
-                        Button("見送る") { run(.decline) }
-                            .buttonStyle(SecondaryButtonStyle())
-                        Button("承諾する") { run(.accept) }
-                            .buttonStyle(PrimaryButtonStyle())
+                Group {
+                    if request.status == .pending {
+                        if isReceived {
+                            HStack(spacing: 8) {
+                                PrimaryButton("承諾する", size: .regular) { run(.accept) }
+                                SecondaryButton("見送る", size: .regular) { run(.decline) }
+                            }
+                        } else {
+                            SecondaryButton("申請を取り消す", size: .small, fullWidth: false) { run(.cancel) }
+                        }
+                    } else if request.status == .accepted {
+                        Label("マッチしました。日程や場所は直接やり取りして決めてください", systemImage: "checkmark.circle")
+                            .font(DSFont.caption)
+                            .foregroundStyle(DS.text)
+                    } else {
+                        Text(request.status.label)
+                            .font(DSFont.meta)
+                            .foregroundStyle(DS.textMuted)
                     }
-                    .disabled(working)
-                } else {
-                    Button("申請を取り消す") { run(.cancel) }
-                        .buttonStyle(SecondaryButtonStyle(tint: .red))
-                        .disabled(working)
                 }
-            } else if request.status == .accepted {
-                Label("マッチしました！日程や場所は直接やり取りして決めてください", systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(hex: "#10B981")!)
+                .padding(.top, 4)
+                .disabled(working)
             }
         }
-        .cardStyle(padding: 14)
+        .overlay(alignment: .topLeading) {
+            NavigationLink { ResidentDetailView(residentId: counterpart.id) } label: {
+                Color.clear.frame(width: 56, height: 56)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private func run(_ action: CoffeeChatRequest.Action) {
@@ -194,26 +210,5 @@ private struct RequestCard: View {
             await onAction(action)
             working = false
         }
-    }
-}
-
-private struct StatusBadge: View {
-    let status: CoffeeChatRequest.Status
-
-    private var color: Color {
-        switch status {
-        case .pending: return Color(hex: "#F59E0B")!
-        case .accepted: return Color(hex: "#10B981")!
-        case .declined, .cancelled: return Theme.textTertiary
-        }
-    }
-
-    var body: some View {
-        Text(status.label)
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.12), in: Capsule())
     }
 }

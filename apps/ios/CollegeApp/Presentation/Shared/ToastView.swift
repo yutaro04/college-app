@@ -28,10 +28,13 @@ struct ToastView: View {
     var body: some View {
         Text(center.message)
             .font(.system(size: 13))
-            .foregroundStyle(.white)
+            // ダークモードで背景（Color(.label)）が白になり、白い文字が読めなかったので、常に白地に黒文字にする
+            .foregroundStyle(.black)
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
-            .background(Color(.label).opacity(0.9), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.black.opacity(0.08)))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
             .opacity(center.visible ? 1 : 0)
             .offset(y: center.visible ? 0 : 48)
             .animation(.easeOut(duration: 0.3), value: center.visible)

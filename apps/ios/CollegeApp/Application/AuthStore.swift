@@ -176,6 +176,12 @@ final class AuthStore {
         }
     }
 
+    /// 図鑑側でプロフィール（名前・画像）を変えたときに、こちらの表示も合わせる
+    func apply(_ resident: Resident) {
+        guard session?.user.id == resident.id else { return }
+        profile = Profile(resident)
+    }
+
     func updateDisplayName(_ name: String) async throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

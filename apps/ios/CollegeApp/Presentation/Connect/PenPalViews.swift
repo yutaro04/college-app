@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 匿名文通。相手はランダムに選ばれ、お互いペンネームしか分からない
+/// 匿名文通。相手はランダムに選ばれ、お互いペンネームしか分からない。
+/// DESIGN.md: DM の一覧（ペンネームの頭文字のアバター・最後の 1 行・時刻・未読の丸）と吹き出し
 struct PenPalListView: View {
     @Environment(PenPalStore.self) private var store
 
@@ -18,7 +19,7 @@ struct PenPalListView: View {
         }
         .task { await store.load() }
         .sheet(isPresented: $writing) {
-            LetterComposeSheet(title: "誰かに手紙を出す", note: "カレッジの誰か 1 人にランダムで届きます。あなたの名前は相手に伝わりません。") { body in
+            LetterComposeSheet(title: "誰かに手紙を出す", note: "カレッジの誰か 1 人にランダムで届きます。あなたの名前は相手に伝わりません") { body in
                 try await store.start(letter: body)
             }
         }
@@ -26,23 +27,39 @@ struct PenPalListView: View {
 
     private var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("匿名文通", systemImage: "envelope.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Theme.primary)
-                    Text("手紙はカレッジの誰かにランダムで届きます。お互いペンネームだけで、名前は明かされません。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
-                    Button {
-                        writing = true
-                    } label: {
-                        Label("手紙を書く", systemImage: "pencil.line")
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Button { writing = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "envelope")
+                            .font(.system(size: 20))
+                            .foregroundStyle(DS.text)
+                            .frame(width: 56, height: 56)
+                            .background(DS.raised, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("手紙を書く")
+                                .font(DSFont.name)
+                                .foregroundStyle(DS.text)
+                            Text("カレッジの誰かにランダムで届きます。名前は明かされません")
+                                .font(DSFont.caption)
+                                .foregroundStyle(DS.textSecondary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 20))
+                            .foregroundStyle(DS.text)
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .padding(.top, 4)
+                    .padding(.horizontal, DS.screenPadding)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
                 }
-                .cardStyle()
+                .buttonStyle(PressableStyle())
+
+                if !store.threads.isEmpty {
+                    SectionHeader("やり取り")
+                        .padding(.top, 16)
+                        .padding(.bottom, 4)
+                }
 
                 ForEach(store.threads) { thread in
                     NavigationLink {
@@ -53,7 +70,6 @@ struct PenPalListView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .refreshable { await store.load() }
@@ -63,48 +79,47 @@ struct PenPalListView: View {
 private struct ThreadRow: View {
     let thread: PenPalThread
 
+    private var unread: Bool { thread.unreadCount > 0 }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: thread.unreadCount > 0 ? "envelope.badge.fill" : "envelope.open")
-                .font(.system(size: 18))
-                .foregroundStyle(thread.unreadCount > 0 ? Theme.primary : Theme.textTertiary)
-                .frame(width: 32)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
+        HStack(spacing: 12) {
+            Avatar(name: thread.partnerAlias, size: 56)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
                     Text(thread.partnerAlias)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
+                        .font(DSFont.name)
+                        .foregroundStyle(DS.text)
+                        .lineLimit(1)
                     if thread.closedAt != nil {
-                        Text("終了")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(Theme.textTertiary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(.tertiarySystemFill), in: Capsule())
-                    }
-                    Spacer()
-                    if let last = thread.lastLetter {
-                        Text(DateUtil.relativePast(last.createdAt))
-                            .font(.system(size: 10))
-                            .foregroundStyle(Theme.textTertiary)
+                        Text("終了").font(DSFont.meta).foregroundStyle(DS.textMuted)
                     }
                 }
                 if let last = thread.lastLetter {
-                    Text((last.fromMe ? "あなた: " : "") + last.body)
-                        .font(.system(size: 13))
-                        .foregroundStyle(thread.unreadCount > 0 ? Theme.textPrimary : Theme.textSecondary)
-                        .lineLimit(2)
+                    HStack(spacing: 4) {
+                        Text((last.fromMe ? "あなた: " : "") + last.body)
+                            .font(unread ? .system(size: 13, weight: .semibold) : DSFont.caption)
+                            .foregroundStyle(unread ? DS.text : DS.textSecondary)
+                            .lineLimit(1)
+                        Text("・\(DateUtil.relativePast(last.createdAt))")
+                            .font(DSFont.meta)
+                            .foregroundStyle(DS.textMuted)
+                            .fixedSize()
+                    }
                 }
-                Text("あなたのペンネーム: \(thread.myAlias)")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.textTertiary)
+                Text("あなたは \(thread.myAlias)")
+                    .font(DSFont.meta)
+                    .foregroundStyle(DS.textMuted)
             }
+            Spacer(minLength: 8)
+            if unread { LiveDot() }
         }
-        .cardStyle(padding: 14)
+        .padding(.horizontal, DS.screenPadding)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
     }
 }
 
-/// 1 つの文通のやり取り
+/// 1 つの文通のやり取り（吹き出し）
 struct PenPalThreadView: View {
     let threadId: String
 
@@ -119,53 +134,76 @@ struct PenPalThreadView: View {
     private var thread: PenPalThread? { store.threads.first { $0.id == threadId } }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                ForEach(letters) { letter in
-                    LetterCard(letter: letter, alias: letter.fromMe ? (thread?.myAlias ?? "") : (thread?.partnerAlias ?? ""))
-                }
-                if thread?.closedAt != nil {
-                    Text("この文通は終了しました")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
-                        .padding(.vertical, 8)
-                } else if letters.last?.fromMe == true {
-                    Text("返事を待っています…")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
-                        .padding(.vertical, 8)
-                }
-            }
-            .padding(16)
-        }
-        .background(Theme.surface)
-        .refreshable { await load() }
-        .navigationTitle(thread?.partnerAlias ?? "文通")
-        .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
-            if thread?.closedAt == nil {
-                Button {
-                    replying = true
-                } label: {
-                    Label("返事を書く", systemImage: "pencil.line")
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        VStack(spacing: 0) {
+            InlineTopBar(thread?.partnerAlias ?? "文通") {
                 Menu {
                     Button("文通を終える", systemImage: "xmark.circle") { confirmClose = true }
                         .disabled(thread?.closedAt != nil)
                     Button("運営に通報する", systemImage: "exclamationmark.bubble", role: .destructive) { reporting = true }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 20))
+                        .foregroundStyle(DS.text)
+                        .frame(width: 32, height: 32)
                 }
             }
+            ScrollView {
+                VStack(spacing: 4) {
+                    VStack(spacing: 8) {
+                        Avatar(name: thread?.partnerAlias ?? "", size: 64)
+                        Text(thread?.partnerAlias ?? "")
+                            .font(DSFont.section)
+                            .foregroundStyle(DS.text)
+                        Text("匿名文通。あなたは \(thread?.myAlias ?? "") として書いています")
+                            .font(DSFont.meta)
+                            .foregroundStyle(DS.textMuted)
+                    }
+                    .padding(.vertical, 24)
+
+                    ForEach(letters) { letter in
+                        LetterBubble(letter: letter)
+                    }
+                    if thread?.closedAt != nil {
+                        Text("この文通は終了しました")
+                            .font(DSFont.meta)
+                            .foregroundStyle(DS.textMuted)
+                            .padding(.vertical, 12)
+                    } else if letters.last?.fromMe == true {
+                        Text("返事を待っています")
+                            .font(DSFont.meta)
+                            .foregroundStyle(DS.textMuted)
+                            .padding(.vertical, 12)
+                    }
+                }
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.bottom, 16)
+            }
+            .refreshable { await load() }
+
+            if thread?.closedAt == nil {
+                Button { replying = true } label: {
+                    HStack {
+                        Text("返事を書く")
+                            .font(DSFont.body)
+                            .foregroundStyle(DS.textMuted)
+                        Spacer()
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 17))
+                            .foregroundStyle(DS.text)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .overlay(Capsule().stroke(DS.hairline, lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PressableStyle())
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.vertical, 8)
+            }
         }
-        .confirmationDialog("文通を終えますか？", isPresented: $confirmClose, titleVisibility: .visible) {
+        .background(DS.background)
+        .toolbar(.hidden, for: .navigationBar)
+        .confirmationDialog("文通を終えますか", isPresented: $confirmClose, titleVisibility: .visible) {
             Button("終える", role: .destructive) {
                 Task {
                     do {
@@ -203,39 +241,29 @@ struct PenPalThreadView: View {
     }
 }
 
-private struct LetterCard: View {
+/// 手紙の吹き出し（自分 = アクセントの塗り・白文字、相手 = 一段上の面）
+private struct LetterBubble: View {
     let letter: PenPalLetter
-    let alias: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(letter.fromMe ? "あなた（\(alias)）より" : "\(alias) より")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(letter.fromMe ? Theme.textSecondary : Theme.primary)
-                Spacer()
-                Text(DateUtil.shortDateTime(letter.createdAt))
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.textTertiary)
-            }
+        VStack(alignment: letter.fromMe ? .trailing : .leading, spacing: 4) {
             Text(letter.body)
-                .font(.system(size: 15, design: .serif))
-                .foregroundStyle(Theme.textPrimary)
-                .lineSpacing(6)
+                .font(DSFont.body)
+                .lineSpacing(4)
+                .foregroundStyle(letter.fromMe ? .white : DS.text)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(letter.fromMe ? DS.accent : DS.raised,
+                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .fixedSize(horizontal: false, vertical: true)
+            Text(DateUtil.shortDateTime(letter.createdAt))
+                .font(DSFont.meta)
+                .foregroundStyle(DS.textMuted)
+                .padding(.horizontal, 4)
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(letter.fromMe ? Theme.card : Color(hex: "#FFF8E7")!.opacity(0.95))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color(.separator).opacity(0.4), lineWidth: 0.5)
-        )
-        .shadow(color: Theme.cardShadow, radius: 3, y: 1)
-        .padding(letter.fromMe ? .leading : .trailing, 24)
+        .frame(maxWidth: .infinity, alignment: letter.fromMe ? .trailing : .leading)
+        .padding(letter.fromMe ? .leading : .trailing, 48)
+        .padding(.vertical, 4)
     }
 }
 
@@ -251,50 +279,47 @@ private struct LetterComposeSheet: View {
     @State private var text = ""
     @State private var sending = false
 
+    private var canSend: Bool { !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            SheetHeader(title, closeTitle: "キャンセル")
             VStack(alignment: .leading, spacing: 12) {
                 if let note {
                     Text(note)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DS.textSecondary)
                 }
                 TextEditor(text: $text)
-                    .font(.system(size: 15, design: .serif))
+                    .font(DSFont.body)
+                    .lineSpacing(4)
                     .scrollContentBackground(.hidden)
-                    .padding(12)
-                    .background(Color(hex: "#FFF8E7")!.opacity(0.95), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .padding(8)
+                    .background(DS.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .frame(minHeight: 220)
-                Text("個人が特定できる情報（部屋番号・連絡先など）は書かないようにしましょう")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            .padding(16)
-            .background(Theme.surface)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(sending ? "送信中" : "送る") {
-                        Task {
-                            sending = true
-                            defer { sending = false }
-                            do {
-                                try await onSend(text.trimmingCharacters(in: .whitespacesAndNewlines))
-                                toast.show("手紙を送りました")
-                                dismiss()
-                            } catch {
-                                toast.show(error.localizedDescription)
-                            }
+                Text("部屋番号や連絡先など、個人が分かることは書かないでください")
+                    .font(DSFont.meta)
+                    .foregroundStyle(DS.textMuted)
+                PrimaryButton(sending ? "送信中" : "送る", systemImage: "paperplane", loading: sending) {
+                    Task {
+                        sending = true
+                        defer { sending = false }
+                        do {
+                            try await onSend(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                            toast.show("手紙を送りました")
+                            dismiss()
+                        } catch {
+                            toast.show(error.localizedDescription)
                         }
                     }
-                    .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                .disabled(!canSend)
+                Spacer(minLength: 0)
             }
+            .padding(DS.screenPadding)
         }
+        .background(DS.background)
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -306,36 +331,31 @@ private struct ReportSheet: View {
     @State private var reason = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("どんなことがありましたか（任意）", text: $reason, axis: .vertical)
+        VStack(spacing: 0) {
+            SheetHeader("運営に通報", closeTitle: "キャンセル")
+            VStack(alignment: .leading, spacing: 16) {
+                FieldBlock(label: "どんなことがありましたか（任意）",
+                           note: "運営が内容を確認します。あなたが通報したことは相手に伝わりません") {
+                    DSTextField(placeholder: "内容", text: $reason, axis: .vertical)
                         .lineLimit(3...6)
-                } footer: {
-                    Text("運営が内容を確認します。相手にあなたが通報したことは伝わりません。")
                 }
-            }
-            .navigationTitle("運営に通報")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("通報する") {
-                        Task {
-                            do {
-                                try await onReport(reason)
-                                toast.show("通報しました")
-                                dismiss()
-                            } catch {
-                                toast.show(error.localizedDescription)
-                            }
+                PrimaryButton("通報する") {
+                    Task {
+                        do {
+                            try await onReport(reason)
+                            toast.show("通報しました")
+                            dismiss()
+                        } catch {
+                            toast.show(error.localizedDescription)
                         }
                     }
                 }
+                Spacer(minLength: 0)
             }
+            .padding(DS.screenPadding)
         }
+        .background(DS.background)
         .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }

@@ -5,7 +5,7 @@ import { UseCaseError } from '../../application/errors'
 import { registerDevice, unregisterDevice } from '../../application/devices'
 import { D1DeviceTokenRepository } from '../../infrastructure/db/deviceTokenRepository'
 
-// プッシュ通知の宛先（APNs のデバイストークン）。要ログイン
+// プッシュ通知の宛先（iOS は APNs のデバイストークン、Android は FCM の登録トークン）。要ログイン
 export const devicesRoute = new Hono<AppEnv>()
 devicesRoute.use('*', requireAuth)
 
@@ -14,7 +14,7 @@ devicesRoute.onError((e, c) => {
   throw e
 })
 
-// POST /devices — {token, environment: "sandbox" | "production"} を登録
+// POST /devices — {token, environment: "sandbox" | "production" | "fcm"} を登録
 devicesRoute.post('/', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
   await registerDevice(new D1DeviceTokenRepository(c.env.DB), c.get('auth').residentId, body)

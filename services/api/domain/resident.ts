@@ -44,9 +44,13 @@ export interface ResidentRepository {
   findProfiles(ids: string[]): Promise<ResidentProfile[]>
   findProfile(id: string): Promise<ResidentProfile | null>
   // 指定した項目だけ更新する（undefined の項目は変えない）
-  updateProfile(id: string, patch: { displayName?: string; bio?: string | null }): Promise<void>
+  updateProfile(id: string, patch: { displayName?: string; bio?: string | null; avatarUrl?: string | null }): Promise<void>
 }
 
 export const DISPLAY_NAME_MAX = 40
 export const BIO_MAX = 500
 export const DIRECTORY_LIMIT = 300
+
+// プロフィール画像。端末で正方形・512px の JPEG にしてから送る
+export const AVATAR_MAX_BYTES = 1024 * 1024
+export const AVATAR_CONTENT_TYPES = ['image/jpeg']

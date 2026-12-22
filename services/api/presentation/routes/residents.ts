@@ -7,6 +7,8 @@ import { updateMyProfile } from '../../application/updateMyProfile'
 import { UseCaseError } from '../../application/errors'
 import { addMyAttribute, getResident, listMatches, searchResidents } from '../../application/directory'
 import { D1AttributeRepository } from '../../infrastructure/db/attributeRepository'
+import { deleteMyAvatar, setMyAvatar } from '../../application/residentAvatar'
+import { R2MediaStorage } from '../../infrastructure/storage/r2MediaStorage'
 import {
   deleteMyFreeSlot,
   deleteMyInviteWish,
@@ -81,6 +83,22 @@ residentsRoute.patch('/me', requireAuth, async (c) => {
     if (e instanceof UseCaseError) return c.json({ error: e.message }, e.status)
     throw e
   }
+})
+
+// PUT /residents/me/avatar — multipart {file}（正方形の JPEG）。プロフィール画像を差し替え、更新後の居住者を返す
+residentsRoute.put('/me/avatar', async (c) => {
+  const form = await c.req.parseBody().catch(() => {
+    throw new UseCaseError(400, 'multipart/form-data で送ってください')
+  })
+  const deps = { residents: new D1ResidentRepository(c.env.DB), storage: new R2MediaStorage(c.env.MEDIA) }
+  const resident = await setMyAvatar(deps, c.get('auth').residentId, form.file, new URL(c.req.url).origin)
+  return c.json({ resident })
+})
+// DELETE /residents/me/avatar — プロフィール画像を外す
+residentsRoute.delete('/me/avatar', async (c) => {
+  const deps = { residents: new D1ResidentRepository(c.env.DB), storage: new R2MediaStorage(c.env.MEDIA) }
+  const resident = await deleteMyAvatar(deps, c.get('auth').residentId)
+  return c.json({ resident })
 })
 
 // GET /residents/:id/photos?kind= — 写真一覧

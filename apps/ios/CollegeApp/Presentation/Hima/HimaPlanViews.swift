@@ -12,20 +12,27 @@ struct GatheringListView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Button {
-                    creating = true
-                } label: {
-                    Label("空いてる時間で人を集める", systemImage: "person.3.fill")
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Button { creating = true } label: {
+                    HStack(spacing: 12) {
+                        Avatar(name: auth.profile?.display_name ?? "あ", url: auth.profile?.avatar_url, size: 40)
+                        Text("空いてる時間で人を集める")
+                            .font(DSFont.body)
+                            .foregroundStyle(DS.textMuted)
+                        Spacer()
+                        Image(systemName: "plus.circle")
+                            .font(.system(size: 22))
+                            .foregroundStyle(DS.text)
+                    }
+                    .padding(.horizontal, DS.screenPadding)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(PressableStyle())
+                Hairline()
 
                 if store.gatherings.isEmpty, !store.loading {
-                    Text("いまは募集がありません")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
+                    EmptyState("person.3", "いまは募集がありません")
                 }
 
                 ForEach(store.gatherings) { gathering in
@@ -34,7 +41,6 @@ struct GatheringListView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .refreshable { await store.load(myId: auth.user?.id) }
@@ -47,7 +53,7 @@ struct GatheringListView: View {
             switch action {
             case .join:
                 try await store.setJoined(gathering, joined: true)
-                toast.show("参加します！")
+                toast.show("参加します")
             case .leave:
                 try await store.setJoined(gathering, joined: false)
                 toast.show("参加を取り消しました")
@@ -74,71 +80,60 @@ private struct GatheringCard: View {
     private var joined: Bool { gathering.participants.contains { $0.id == myId } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
+        PostRow(name: isHost ? "あなた" : gathering.host.displayName, avatarUrl: gathering.host.avatarUrl,
+                meta: TimeRangeFormat.full(gathering.startsAt, gathering.endsAt)) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(gathering.title)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Theme.textPrimary)
-                Label(TimeRangeFormat.full(gathering.startsAt, gathering.endsAt), systemImage: "clock")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(DSFont.body)
+                    .foregroundStyle(DS.text)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let location = gathering.location {
-                    Label(location, systemImage: "mappin.and.ellipse")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
+                    Label(location, systemImage: "mappin")
+                        .font(DSFont.caption)
+                        .foregroundStyle(DS.textSecondary)
                 }
                 if let note = gathering.note {
                     Text(note)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DS.textSecondary)
                 }
-            }
 
-            HStack(spacing: 8) {
-                NavigationLink {
-                    ResidentDetailView(residentId: gathering.host.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        gathering.host.avatar(size: 24)
-                        Text(isHost ? "あなたが主催" : "\(gathering.host.displayName)さんが主催")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Theme.textPrimary)
+                HStack(spacing: 8) {
+                    if !gathering.participants.isEmpty {
+                        AvatarStack(people: gathering.participants.map { ($0.displayName, $0.avatarUrl) })
                     }
+                    Text(gathering.capacity.map { "\(gathering.participants.count)/\($0)人" } ?? "\(gathering.participants.count)人")
+                        .font(DSFont.meta)
+                        .foregroundStyle(gathering.isFull ? DS.accent : DS.textMuted)
+                    Spacer()
+                    action
                 }
-                .buttonStyle(.plain)
-                Spacer()
-                HStack(spacing: -6) {
-                    ForEach(gathering.participants.prefix(5)) { p in
-                        p.avatar(size: 22)
-                            .overlay(Circle().stroke(Theme.card, lineWidth: 1.5))
-                    }
-                }
-                Text(gathering.capacity.map { "\(gathering.participants.count)/\($0)人" } ?? "\(gathering.participants.count)人")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(gathering.isFull ? .red : Theme.textSecondary)
+                .padding(.top, 4)
             }
-
-            Group {
-                if isHost {
-                    Button("募集を取り消す") { run(.cancel) }
-                        .buttonStyle(SecondaryButtonStyle(tint: .red))
-                } else if joined {
-                    Button("参加をやめる") { run(.leave) }
-                        .buttonStyle(SecondaryButtonStyle())
-                } else if gathering.isFull {
-                    Text("満員です")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                } else {
-                    Button("参加する") { run(.join) }
-                        .buttonStyle(PrimaryButtonStyle())
-                }
-            }
-            .disabled(working)
         }
-        .cardStyle(padding: 14)
+        .overlay(alignment: .topLeading) {
+            // 主催者の顔を押すと個人ページへ
+            NavigationLink { ResidentDetailView(residentId: gathering.host.id) } label: {
+                Color.clear.frame(width: 56, height: 56)
+            }
+            .buttonStyle(.plain)
+        }
+        .disabled(working)
+    }
+
+    @ViewBuilder
+    private var action: some View {
+        if isHost {
+            SecondaryButton("取り消す", size: .small, fullWidth: false) { run(.cancel) }
+        } else if joined {
+            SecondaryButton("参加をやめる", size: .small, fullWidth: false) { run(.leave) }
+        } else if gathering.isFull {
+            Text("満員")
+                .font(DSFont.caption)
+                .foregroundStyle(DS.textMuted)
+        } else {
+            PrimaryButton("参加する", size: .small, fullWidth: false) { run(.join) }
+        }
     }
 
     private func run(_ action: Action) {
@@ -176,66 +171,71 @@ private struct CreateGatheringSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("何する？") {
-                    TextField("例: 銭湯行く人〜 / ラウンジでボドゲ", text: $title)
-                    TextField("場所（任意）", text: $location)
-                    TextField("ひとこと（任意）", text: $note, axis: .vertical)
-                }
-                Section("いつ") {
-                    DatePicker("開始", selection: $start, in: Date()...)
-                    DatePicker("終了", selection: $end, in: start...)
-                    Toggle("定員を決める", isOn: $limited)
-                    if limited {
-                        Stepper("定員 \(capacity)人", value: $capacity, in: 1...30)
+        VStack(spacing: 0) {
+            SheetHeader("ひま募集", closeTitle: "キャンセル")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    FieldBlock(label: "何する") {
+                        DSTextField(placeholder: "例: 銭湯行く人 / ラウンジでボドゲ", text: $title)
                     }
-                }
-                Section {
-                    if freePeople.isEmpty {
-                        Text("この時間をまるごと空けている人はいません")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.textTertiary)
-                    } else {
-                        ForEach(freePeople) { slot in
-                            if let resident = slot.resident {
-                                HStack(spacing: 10) {
-                                    resident.avatar(size: 28)
-                                    Text(resident.displayName)
-                                        .font(.system(size: 14))
-                                    Spacer()
-                                    if let s = slot.start, let e = slot.end {
-                                        Text(TimeRangeFormat.timeRange(s, e))
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Theme.textTertiary)
+                    FieldBlock(label: "場所（任意）") {
+                        DSTextField(placeholder: "例: 2階ラウンジ", text: $location)
+                    }
+                    FieldBlock(label: "ひとこと（任意）") {
+                        DSTextField(placeholder: "ひとこと", text: $note, axis: .vertical)
+                    }
+                    FieldBlock(label: "いつ") {
+                        VStack(spacing: 8) {
+                            DatePicker("開始", selection: $start, in: Date()...)
+                            DatePicker("終了", selection: $end, in: start...)
+                            Toggle("定員を決める", isOn: $limited)
+                            if limited {
+                                Stepper("定員 \(capacity)人", value: $capacity, in: 1...30)
+                            }
+                        }
+                        .font(DSFont.body)
+                        .tint(DS.accent)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("この時間空いている人 \(freePeople.count)人")
+                            .font(DSFont.caption)
+                            .foregroundStyle(DS.textSecondary)
+                        if freePeople.isEmpty {
+                            Text("この時間をまるごと空けている人はいません")
+                                .font(DSFont.caption)
+                                .foregroundStyle(DS.textMuted)
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    ForEach(freePeople) { slot in
+                                        if let resident = slot.resident {
+                                            StoryAvatar(name: resident.displayName, url: resident.avatarUrl, ringed: false)
+                                        }
                                     }
                                 }
                             }
                         }
+                        Text("空き時間を登録している人だけが出ます。募集はみんなに公開されます")
+                            .font(DSFont.meta)
+                            .foregroundStyle(DS.textMuted)
                     }
-                } header: {
-                    Text("この時間空いている人 (\(freePeople.count))")
-                } footer: {
-                    Text("空き時間を登録している人だけが表示されます。募集はみんなに公開されます。")
+
+                    PrimaryButton(submitting ? "募集中" : "募集する", loading: submitting) {
+                        Task { await submit() }
+                    }
+                    .disabled(!canSubmit)
                 }
+                .padding(DS.screenPadding)
             }
-            .navigationTitle("ひま募集")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("募集する") { Task { await submit() } }
-                        .disabled(!canSubmit)
-                }
-            }
-            .task(id: "\(start.timeIntervalSince1970)-\(end.timeIntervalSince1970)") {
-                freePeople = await store.freeResidents(from: start, to: end)
-            }
-            .onChange(of: start) { _, new in
-                if end <= new { end = new.addingTimeInterval(2 * 3600) }
-            }
+        }
+        .background(DS.background)
+        .presentationDragIndicator(.visible)
+        .task(id: "\(start.timeIntervalSince1970)-\(end.timeIntervalSince1970)") {
+            freePeople = await store.freeResidents(from: start, to: end)
+        }
+        .onChange(of: start) { _, new in
+            if end <= new { end = new.addingTimeInterval(2 * 3600) }
         }
     }
 
@@ -270,86 +270,100 @@ struct FreeSlotsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("あなたの空き時間")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textTertiary)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                SectionHeader("あなたの空き時間") {
+                    Button { adding = true } label: {
+                        Label("追加", systemImage: "plus")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DS.text)
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+                .padding(.top, 16)
+                .padding(.bottom, 8)
+
+                if store.mySlots.isEmpty {
+                    Text("登録すると、図鑑の個人ページやひま募集で「この時間空いている人」として出ます")
+                        .font(DSFont.caption)
+                        .foregroundStyle(DS.textSecondary)
+                        .padding(.horizontal, DS.screenPadding)
+                        .padding(.bottom, 12)
+                }
+                ForEach(store.mySlots) { slot in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(TimeRangeFormat.full(slot.startsAt, slot.endsAt))
+                                .font(DSFont.name)
+                                .foregroundStyle(DS.text)
+                            if let note = slot.note {
+                                Text(note).font(DSFont.caption).foregroundStyle(DS.textSecondary)
+                            }
+                        }
                         Spacer()
                         Button {
-                            adding = true
-                        } label: {
-                            Label("追加", systemImage: "plus")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                    }
-                    if store.mySlots.isEmpty {
-                        Text("空き時間を登録すると、図鑑の個人ページやひま募集で「この時間空いてる人」として表示されます")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                    ForEach(store.mySlots) { slot in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(TimeRangeFormat.full(slot.startsAt, slot.endsAt))
-                                    .font(.system(size: 14, weight: .semibold))
-                                if let note = slot.note {
-                                    Text(note)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(Theme.textSecondary)
-                                }
+                            Task {
+                                do { try await store.deleteSlot(slot) } catch { toast.show("削除できませんでした") }
                             }
-                            Spacer()
-                            Button {
-                                Task {
-                                    do { try await store.deleteSlot(slot) } catch { toast.show("削除に失敗しました") }
-                                }
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 17))
+                                .foregroundStyle(DS.textSecondary)
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("削除")
+                    }
+                    .padding(.horizontal, DS.screenPadding)
+                    .padding(.vertical, 12)
+                    .overlay(alignment: .bottom) { Hairline().padding(.leading, DS.screenPadding) }
+                }
+
+                SectionHeader("みんなの空き時間") {
+                    Text("7日間").font(DSFont.meta).foregroundStyle(DS.textMuted)
+                }
+                .padding(.top, 24)
+                .padding(.bottom, 4)
+
+                if groupedByDay.isEmpty {
+                    EmptyState("clock", "まだ誰も登録していません")
+                }
+
+                ForEach(groupedByDay, id: \.day) { group in
+                    Text(TimeRangeFormat.dayLabel(group.day))
+                        .font(DSFont.caption)
+                        .foregroundStyle(DS.textSecondary)
+                        .padding(.horizontal, DS.screenPadding)
+                        .padding(.top, 12)
+                        .padding(.bottom, 4)
+                    ForEach(group.slots) { slot in
+                        if let resident = slot.resident, let s = slot.start, let e = slot.end {
+                            NavigationLink {
+                                ResidentDetailView(residentId: resident.id)
                             } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.red)
+                                HStack(spacing: 12) {
+                                    resident.avatar(size: 40)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(resident.displayName)
+                                            .font(DSFont.name)
+                                            .foregroundStyle(DS.text)
+                                        if let note = slot.note {
+                                            Text(note).font(DSFont.caption).foregroundStyle(DS.textSecondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                    Text(TimeRangeFormat.timeRange(s, e))
+                                        .font(DSFont.meta)
+                                        .foregroundStyle(DS.textSecondary)
+                                }
+                                .padding(.horizontal, DS.screenPadding)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
-                .cardStyle()
-
-                Text("みんなの空き時間（7日間）")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textTertiary)
-                    .padding(.horizontal, 4)
-
-                ForEach(groupedByDay, id: \.day) { group in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(TimeRangeFormat.dayLabel(group.day))
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Theme.textPrimary)
-                        ForEach(group.slots) { slot in
-                            if let resident = slot.resident, let s = slot.start, let e = slot.end {
-                                NavigationLink {
-                                    ResidentDetailView(residentId: resident.id)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        resident.avatar(size: 28)
-                                        Text(resident.displayName)
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(Theme.textPrimary)
-                                        Spacer()
-                                        Text(TimeRangeFormat.timeRange(s, e))
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(Theme.primary)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .cardStyle(padding: 14)
-                }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .refreshable { await store.load(myId: auth.user?.id) }
@@ -378,34 +392,36 @@ private struct AddFreeSlotSheet: View {
     @State private var note = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                DatePicker("開始", selection: $start, in: Date()...)
-                Stepper("長さ \(hours.formatted())時間", value: $hours, in: 0.5...12, step: 0.5)
-                TextField("ひとこと（任意）例: 部屋にいます", text: $note)
-            }
-            .navigationTitle("空き時間を追加")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
+        VStack(spacing: 0) {
+            SheetHeader("空き時間を追加", closeTitle: "キャンセル")
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(spacing: 8) {
+                    DatePicker("開始", selection: $start, in: Date()...)
+                    Stepper("長さ \(hours.formatted())時間", value: $hours, in: 0.5...12, step: 0.5)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("追加") {
-                        Task {
-                            do {
-                                try await store.addSlot(start: start, end: start.addingTimeInterval(hours * 3600), note: note)
-                                toast.show("空き時間を追加しました")
-                                dismiss()
-                            } catch {
-                                toast.show(error.localizedDescription)
-                            }
+                .font(DSFont.body)
+                .tint(DS.accent)
+                FieldBlock(label: "ひとこと（任意）") {
+                    DSTextField(placeholder: "例: 部屋にいます", text: $note)
+                }
+                PrimaryButton("追加") {
+                    Task {
+                        do {
+                            try await store.addSlot(start: start, end: start.addingTimeInterval(hours * 3600), note: note)
+                            toast.show("空き時間を追加しました")
+                            dismiss()
+                        } catch {
+                            toast.show(error.localizedDescription)
                         }
                     }
                 }
+                Spacer(minLength: 0)
             }
+            .padding(DS.screenPadding)
         }
+        .background(DS.background)
         .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -427,8 +443,8 @@ struct FreeSlotWeekView: View {
                 Spacer().frame(width: 70)
                 ForEach([8, 12, 16, 20], id: \.self) { h in
                     Text("\(h)")
-                        .font(.system(size: 9))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(DSFont.meta)
+                        .foregroundStyle(DS.textMuted)
                     if h != 20 { Spacer() }
                 }
                 Spacer()
@@ -436,16 +452,16 @@ struct FreeSlotWeekView: View {
             ForEach(days, id: \.self) { day in
                 HStack(spacing: 8) {
                     Text(TimeRangeFormat.dayLabel(day).replacingOccurrences(of: " ", with: "\n"))
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(DSFont.meta)
+                        .foregroundStyle(DS.textSecondary)
                         .frame(width: 62, alignment: .leading)
                         .lineLimit(2)
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color(.tertiarySystemFill))
+                            Capsule().fill(DS.raised)
                             ForEach(segments(on: day), id: \.0) { _, from, to in
                                 Capsule()
-                                    .fill(Color(hex: "#10B981")!)
+                                    .fill(DS.text)
                                     .frame(width: max(4, geo.size.width * (to - from)))
                                     .offset(x: geo.size.width * from)
                             }
@@ -456,13 +472,13 @@ struct FreeSlotWeekView: View {
             }
             if slots.isEmpty {
                 Text("空き時間は登録されていません")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(DSFont.caption)
+                    .foregroundStyle(DS.textMuted)
             } else {
                 ForEach(slots.prefix(4)) { slot in
                     Text("・\(TimeRangeFormat.full(slot.startsAt, slot.endsAt))\(slot.note.map { " \($0)" } ?? "")")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DS.textSecondary)
                 }
             }
         }

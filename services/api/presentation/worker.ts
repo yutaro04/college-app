@@ -18,6 +18,8 @@ import { himaStatusesRoute } from './routes/himaStatuses'
 import { inviteDirectoryRoute, inviteGroupsRoute } from './routes/inviteGroups'
 import { calendarEventsRoute } from './routes/calendarEvents'
 import { devicesRoute } from './routes/devices'
+import { avatarsRoute } from './routes/avatars'
+import { laundryMachinesRoute } from './routes/laundryMachines'
 import { scheduled } from './scheduled'
 
 const app = new Hono<{ Bindings: Env }>()
@@ -41,6 +43,8 @@ app.route('/invite-groups', inviteGroupsRoute)
 app.route('/invite-directory', inviteDirectoryRoute)
 app.route('/calendar-events', calendarEventsRoute)
 app.route('/devices', devicesRoute)
+app.route('/avatars', avatarsRoute)
+app.route('/laundry-machines', laundryMachinesRoute)
 
 export default {
   fetch: app.fetch,

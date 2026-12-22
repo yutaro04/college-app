@@ -98,6 +98,8 @@ struct CalendarScreen: View {
                         .foregroundStyle(tab == item ? Theme.primary : Theme.textTertiary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
+                        // 選ばれていないボタンは背景が無く、文字の上しか押せなかったので、枠全体を押せるようにする
+                        .contentShape(Rectangle())
                         .background {
                             if tab == item {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)

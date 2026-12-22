@@ -1,4 +1,4 @@
-// プッシュ通知。送るきっかけ（コヒチャの申請など）はユースケースが決め、届け方（APNs）は infrastructure に任せる
+// プッシュ通知。送るきっかけ（コヒチャの申請など）はユースケースが決め、届け方（iOS は APNs、Android は FCM）は infrastructure に任せる
 
 /** 通知を開いたときにアプリが出す画面 */
 export type NotificationScreen = 'coffeeChat' | 'penPal' | 'likes' | 'himaGathering'
@@ -14,8 +14,9 @@ export interface Notifier {
   notify(residentId: string, message: PushMessage): void
 }
 
-export type PushEnvironment = 'sandbox' | 'production'
-export const PUSH_ENVIRONMENTS: PushEnvironment[] = ['sandbox', 'production']
+/** sandbox / production: iOS（APNs の送り先）。fcm: Android（Firebase Cloud Messaging の登録トークン） */
+export type PushEnvironment = 'sandbox' | 'production' | 'fcm'
+export const PUSH_ENVIRONMENTS: PushEnvironment[] = ['sandbox', 'production', 'fcm']
 
 export interface DeviceToken {
   token: string
@@ -29,7 +30,7 @@ export interface DeviceTokenRepository {
   listByResident(residentId: string): Promise<DeviceToken[]>
   /** 本人のトークンだけ消す（ログアウト時） */
   deleteOwn(token: string, residentId: string): Promise<void>
-  /** APNs が使えないと返したトークンを消す */
+  /** APNs / FCM が使えないと返したトークンを消す */
   delete(token: string): Promise<void>
 }
 
@@ -40,5 +41,5 @@ export interface PushSender {
   send(token: DeviceToken, message: PushMessage): Promise<PushResult>
 }
 
-/** 通知を送らない（APNs の鍵が未設定のときやテスト用） */
+/** 通知を送らない（APNs・FCM の鍵がどちらも未設定のときやテスト用） */
 export const noopNotifier: Notifier = { notify() {} }

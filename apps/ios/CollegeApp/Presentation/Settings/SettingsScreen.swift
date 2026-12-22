@@ -4,25 +4,24 @@ import SwiftUI
 /// 通知設定は Web 版でも未完成扱いで非表示なので、ここでも載せていない。
 struct SettingsScreen: View {
     @Environment(AuthStore.self) private var auth
-    @Environment(ToastCenter.self) private var toast
 
     var body: some View {
         NavigationStack {
-            Group {
+            VStack(spacing: 0) {
+                SheetHeader("設定")
                 if auth.isSignedIn {
                     ProfileForm()
                 } else {
-                    VStack(spacing: 0) {
-                        LoginView()
-                        NavigationLink("各種情報") { InfoScreen() }
-                            .font(.system(size: 14, weight: .semibold))
-                            .padding(.bottom, 32)
+                    LoginView()
+                    NavigationLink { InfoScreen() } label: {
+                        ListRow(systemImage: "info.circle", title: "各種情報")
                     }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 24)
                 }
             }
-            .background(Theme.surface)
-            .navigationTitle(auth.isSignedIn ? "プロフィール" : "設定")
-            .navigationBarTitleDisplayMode(.large)
+            .background(DS.background)
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 }
@@ -42,101 +41,79 @@ private struct ProfileForm: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
                 if AppConfig.useMockAPI {
-                    Label("モックモード: 表示中のデータはすべてダミーです", systemImage: "testtube.2")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.orange)
-                        .cardStyle(padding: 12)
+                    HStack(spacing: 8) {
+                        Image(systemName: "testtube.2").font(.system(size: 15))
+                        Text("モックモード。表示中のデータはすべてダミーです").font(DSFont.caption)
+                    }
+                    .foregroundStyle(DS.textSecondary)
+                    .padding(.horizontal, DS.screenPadding)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DS.raised)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("メールアドレス")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
-                    Text(auth.user?.email ?? "-")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.textSecondary)
+                // Instagram のプロフィール編集のように、アバターと名前を上に
+                HStack(spacing: 16) {
+                    Avatar(name: auth.profile?.display_name ?? name, url: auth.profile?.avatar_url, size: 64)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(auth.profile?.display_name ?? "-")
+                            .font(DSFont.section)
+                            .foregroundStyle(DS.text)
+                        Text(auth.user?.email ?? "-")
+                            .font(DSFont.caption)
+                            .foregroundStyle(DS.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
-                .cardStyle()
+                .padding(DS.screenPadding)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("ユーザー名")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
-
-                    TextField("ユーザー名", text: $name)
-                        .font(.system(size: 14))
-                        .textFieldStyle(.roundedBorder)
-                        .onChange(of: name) { _, new in
-                            if new.count > 40 { name = String(new.prefix(40)) }
-                        }
-
-                    Button(saving ? "保存中..." : "保存") {
+                VStack(alignment: .leading, spacing: 12) {
+                    FieldBlock(label: "ユーザー名") {
+                        DSTextField(placeholder: "ユーザー名", text: $name)
+                            .onChange(of: name) { _, new in
+                                if new.count > 40 { name = String(new.prefix(40)) }
+                            }
+                    }
+                    PrimaryButton(saving ? "保存中" : "保存", size: .regular, loading: saving) {
                         Task { await save() }
                     }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Theme.primary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .opacity(canSave ? 1 : 0.4)
                     .disabled(!canSave)
-                    .buttonStyle(.plain)
                 }
-                .cardStyle()
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.bottom, 24)
 
-                VStack(spacing: 0) {
-                    settingsLink("図鑑プロフィール", icon: "person.text.rectangle") { MyDirectoryProfileView() }
-                    Divider().padding(.leading, 44)
-                    settingsLink("各種情報", icon: "info.circle") { InfoScreen() }
+                Hairline()
+                NavigationLink { MyDirectoryProfileView() } label: {
+                    ListRow(systemImage: "person.crop.circle", title: "プロフィール編集", value: "画像・自己紹介・タグ")
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardCornerRadius, style: .continuous))
-                .shadow(color: Theme.cardShadow, radius: 2, x: 0, y: 1)
+                .buttonStyle(.plain)
+                Hairline().padding(.leading, 56)
+                NavigationLink { InfoScreen() } label: {
+                    ListRow(systemImage: "info.circle", title: "各種情報")
+                }
+                .buttonStyle(.plain)
+                Hairline()
 
-                Button("ログアウト") { showSignOutConfirm = true }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardCornerRadius, style: .continuous))
-                    .padding(.top, 8)
+                Button { showSignOutConfirm = true } label: {
+                    ListRow(systemImage: "rectangle.portrait.and.arrow.right", title: "ログアウト", chevron: false, destructive: true)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 24)
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .onAppear { name = auth.profile?.display_name ?? "" }
         .onChange(of: auth.profile?.display_name) { _, new in
             if let new, name.isEmpty { name = new }
         }
-        .confirmationDialog("ログアウトしますか？", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
+        .confirmationDialog("ログアウトしますか", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
             Button("ログアウト", role: .destructive) {
                 Task { await auth.signOut() }
             }
             Button("キャンセル", role: .cancel) {}
         }
-    }
-
-    private func settingsLink(_ title: String, icon: String, @ViewBuilder destination: () -> some View) -> some View {
-        NavigationLink(destination: destination) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 15))
-                    .foregroundStyle(Theme.primary)
-                    .frame(width: 20)
-                Text(title)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func save() async {

@@ -6,48 +6,60 @@ struct LoginView: View {
     @State private var signingIn = false
 
     var body: some View {
-        VStack(spacing: 24) {
-            Text("COLLEGE APP")
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(Theme.textPrimary)
-
-            Text("\(AppConfig.allowedDomain) の Google アカウントで\nログインしてください")
-                .font(.system(size: 14))
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-
-            if let authError = auth.authError {
-                Text(authError)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        VStack(spacing: 0) {
+            Spacer()
+            VStack(spacing: 12) {
+                Text("COLLEGE APP")
+                    .font(DSFont.screenTitle)
+                    .foregroundStyle(DS.text)
+                Text("SHIMOKITA COLLEGE の寮生のためのアプリ")
+                    .font(DSFont.caption)
+                    .foregroundStyle(DS.textSecondary)
             }
+            Spacer()
 
-            Button {
-                Task {
-                    signingIn = true
-                    await auth.signInWithGoogle()
-                    signingIn = false
+            VStack(spacing: 12) {
+                if let authError = auth.authError {
+                    Text(authError)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DS.accent)
+                        .multilineTextAlignment(.center)
                 }
-            } label: {
-                HStack(spacing: 12) {
-                    GoogleMark()
-                    Text(signingIn ? "ログイン中..." : "Googleでログイン")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
+
+                Button {
+                    Task {
+                        signingIn = true
+                        await auth.signInWithGoogle()
+                        signingIn = false
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        if signingIn {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            GoogleMark()
+                        }
+                        Text(signingIn ? "ログイン中" : "Google でログイン")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DS.text)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(DS.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-                .background(Theme.card, in: Capsule())
-                .overlay(Capsule().stroke(Color(.separator), lineWidth: 0.5))
-                .shadow(color: Theme.cardShadow, radius: 2, y: 1)
+                .buttonStyle(PressableStyle())
+                .disabled(signingIn)
+
+                Text("\(AppConfig.allowedDomain) のアカウントだけ使えます")
+                    .font(DSFont.meta)
+                    .foregroundStyle(DS.textMuted)
             }
-            .disabled(signingIn)
+            .padding(.bottom, 32)
         }
-        .padding(.horizontal, 32)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: 480)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DS.background)
     }
 }
 

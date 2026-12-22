@@ -1,103 +1,9 @@
 import AVKit
 import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
-
-/// 「カメラで 2 秒撮る」「ライブラリから選ぶ」のボタン。選ばれた動画のファイル URL を返す（2 秒・横長への切り出しは呼び出し側）
-struct ClipSourceButtons: View {
-    var cameraTitle = "カメラで2秒撮る（横向き）"
-    let onPicked: (URL) async -> Void
-
-    @State private var showingCamera = false
-    @State private var libraryItem: PhotosPickerItem?
-    @State private var processing = false
-
-    private var cameraAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if cameraAvailable {
-                Button {
-                    showingCamera = true
-                } label: {
-                    Label(cameraTitle, systemImage: "video.fill")
-                }
-                .buttonStyle(PrimaryButtonStyle())
-            }
-            PhotosPicker(selection: $libraryItem, matching: .videos) {
-                Label(processing ? "読み込み中..." : "ライブラリから選ぶ（先頭2秒を使います）", systemImage: "photo.on.rectangle")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            Text("動画は横長になります。縦で撮った動画は中央を横長に切り抜きます")
-                .font(.system(size: 10))
-                .foregroundStyle(Theme.textTertiary)
-        }
-        .disabled(processing)
-        .fullScreenCover(isPresented: $showingCamera) {
-            CameraClipPicker { url in
-                showingCamera = false
-                guard let url else { return }
-                Task { await handle(url) }
-            }
-            .ignoresSafeArea()
-        }
-        .onChange(of: libraryItem) { _, item in
-            guard let item else { return }
-            Task {
-                processing = true
-                if let movie = try? await item.loadTransferable(type: PickedMovie.self) {
-                    await handle(movie.url)
-                }
-                processing = false
-                libraryItem = nil
-            }
-        }
-    }
-
-    private func handle(_ url: URL) async {
-        processing = true
-        await onPicked(url)
-        processing = false
-    }
-}
-
-/// UIImagePickerController のカメラ（動画・最大 2 秒）
-private struct CameraClipPicker: UIViewControllerRepresentable {
-    let onFinish: (URL?) -> Void
-
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.mediaTypes = [UTType.movie.identifier]
-        picker.cameraCaptureMode = .video
-        picker.videoMaximumDuration = ClipProcessing.clipSeconds
-        picker.videoQuality = .typeHigh
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
-
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let onFinish: (URL?) -> Void
-
-        init(onFinish: @escaping (URL?) -> Void) { self.onFinish = onFinish }
-
-        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            onFinish(info[.mediaURL] as? URL)
-        }
-
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            onFinish(nil)
-        }
-    }
-}
 
 /// フォトライブラリの動画を一時ファイルとして受け取る
-private struct PickedMovie: Transferable {
+struct PickedMovie: Transferable {
     let url: URL
 
     static var transferRepresentation: some TransferRepresentation {
@@ -122,7 +28,7 @@ struct ClipThumbnail: View {
 
     var body: some View {
         // 大きさは呼び出し側の枠で決め、画像は枠に合わせて切り抜く
-        Color(.tertiarySystemFill)
+        DiaryStyle.raised
             .overlay {
                 if let image {
                     Image(uiImage: image)
@@ -137,7 +43,7 @@ struct ClipThumbnail: View {
     }
 }
 
-/// 動画をループ再生し、共有（写真に保存など）できるシート
+/// 動画をループ再生し、共有（写真に保存など）できるシート（思い出ビデオの書き出し結果に使う）
 struct VideoPlayerSheet: View {
     let url: URL
     let title: String
@@ -158,7 +64,7 @@ struct VideoPlayerSheet: View {
                 ShareLink(item: url) {
                     Label("保存・共有", systemImage: "square.and.arrow.up")
                 }
-                .buttonStyle(SecondaryButtonStyle())
+                .buttonStyle(DiarySecondaryButtonStyle())
                 if let extraActions { extraActions }
             }
             .padding(16)
@@ -192,22 +98,25 @@ struct MusicPickerButton: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Image(systemName: "music.note")
-                    .foregroundStyle(Theme.primary)
+                    .font(.system(size: 18))
+                    .foregroundStyle(DiaryStyle.textSecondary)
                 Text(music?.lastPathComponent ?? (required ? "音源を選んでください（必須）" : "音源なし（クリップの音を使う）"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(music == nil ? Theme.textTertiary : Theme.textPrimary)
+                    .font(.system(size: 15))
+                    .foregroundStyle(music == nil ? DiaryStyle.textMuted : DiaryStyle.textPrimary)
                     .lineLimit(1)
                 Spacer()
                 if music != nil, !required {
                     Button("外す") { music = nil }
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
+                        .foregroundStyle(DiaryStyle.textSecondary)
                 }
                 Button("選ぶ") { importing = true }
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DiaryStyle.textPrimary)
             }
             Text("自分で用意した、使ってよい音源（MP3 など）だけを選んでください")
-                .font(.system(size: 10))
-                .foregroundStyle(Theme.textTertiary)
+                .font(.system(size: 12))
+                .foregroundStyle(DiaryStyle.textMuted)
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.mp3, .audio]) { result in
             guard case .success(let picked) = result else { return }

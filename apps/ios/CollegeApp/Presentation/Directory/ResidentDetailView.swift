@@ -15,35 +15,38 @@ struct ResidentDetailView: View {
     @State private var wishes: [InviteWish] = []
     @State private var freeSlots: [FreeSlot] = []
     @State private var inviting: InviteWish?
+    @State private var liked = false
     @Environment(LikesStore.self) private var likes
 
     private var isMe: Bool { residentId == directory.me?.id }
     private var myAttributes: Set<ResidentAttribute> { Set(directory.me?.attributes ?? []) }
 
     var body: some View {
-        Group {
-            if let resident {
-                content(resident)
-            } else if let error {
-                ErrorRetryView(message: error) { Task { await load() } }
-            } else {
-                LoadingView()
-            }
-        }
-        .background(Theme.surface)
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
-        .toolbar {
-            if !isMe, resident != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await sendLike() }
-                    } label: {
-                        Label("気になる", systemImage: "heart")
+        VStack(spacing: 0) {
+            InlineTopBar(currentResident?.displayName ?? "") {
+                if isMe {
+                    NavigationLink { MyDirectoryProfileView() } label: {
+                        Text("編集")
+                            .font(DSFont.body)
+                            .foregroundStyle(DS.text)
                     }
                 }
             }
+            Group {
+                // 自分のページは、編集画面で変えた内容（directory.me）をすぐ出す
+                if let resident = currentResident {
+                    content(resident)
+                } else if let error {
+                    ErrorRetryView(message: error) { Task { await load() } }
+                } else {
+                    LoadingView()
+                }
+            }
+            .frame(maxHeight: .infinity)
         }
+        .background(DS.background)
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await load() }
         .sheet(item: $inviting) { WishInviteSheet(wish: $0) }
         .sheet(isPresented: $composing) {
             if let resident {
@@ -60,6 +63,8 @@ struct ResidentDetailView: View {
             }
         }
     }
+
+    private var currentResident: Resident? { isMe ? (directory.me ?? resident) : resident }
 
     private func load() async {
         error = nil
@@ -81,132 +86,156 @@ struct ResidentDetailView: View {
     private func sendLike() async {
         do {
             let matched = try await CollegeAPI.like(residentId: residentId, kind: "like", topic: nil)
-            toast.show(matched ? "マッチしました！交流タブの「気になる」で確認できます" : "「気になる」を送りました。相手も気になったらマッチします")
+            liked = true
+            toast.show(matched ? "マッチしました。交流タブの「気になる」で確認できます" : "「気になる」を送りました。相手も気になったらマッチします")
             await likes.load()
         } catch {
             toast.show(error.localizedDescription)
         }
     }
 
-    private func sectionTitle(_ title: String, icon: String) -> some View {
-        Label(title, systemImage: icon)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Theme.textTertiary)
-    }
+    // MARK: - Instagram のプロフィール風
 
     private func content(_ resident: Resident) -> some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                VStack(spacing: 10) {
-                    ResidentAvatar(id: resident.id, name: resident.displayName, avatarUrl: resident.avatarUrl, size: 96)
+        let shared = isMe ? [] : resident.attributes.filter(myAttributes.contains)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                // 左にアバター 88、右に数字
+                HStack(spacing: 24) {
+                    ResidentAvatar(id: resident.id, name: resident.displayName, avatarUrl: resident.avatarUrl, size: 88)
+                    HStack(spacing: 0) {
+                        stat("\(resident.attributes.count)", "タグ")
+                        stat("\(recommendations.count)", "おすすめ")
+                        stat(isMe ? "\(wishes.count)" : "\(shared.count)", isMe ? "誘って" : "共通")
+                    }
+                }
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.top, 12)
+
+                VStack(alignment: .leading, spacing: 4) {
                     Text(resident.displayName)
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(Theme.textPrimary)
+                        .font(DSFont.name)
+                        .foregroundStyle(DS.text)
                     if let affiliation = resident.affiliation {
                         Text(affiliation)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.textSecondary)
+                            .font(DSFont.caption)
+                            .foregroundStyle(DS.textSecondary)
                     }
-                }
-                .padding(.top, 8)
-                .padding(.bottom, 4)
-
-                if !isMe { coffeeChatButton(resident) }
-
-                if let bio = resident.bio, !bio.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("自己紹介")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textTertiary)
+                    if let bio = resident.bio, !bio.isEmpty {
                         Text(bio)
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.textPrimary)
+                            .font(DSFont.body)
+                            .foregroundStyle(DS.text)
                             .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .cardStyle()
-                }
-
-                if !isMe {
-                    let shared = resident.attributes.filter(myAttributes.contains)
-                    if !shared.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("あなたとの共通点 (\(shared.count))")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Theme.textTertiary)
-                            FlowLayout(spacing: 6) {
-                                ForEach(shared) { AttributeChip(attribute: $0, highlighted: true) }
-                            }
-                        }
-                        .cardStyle()
+                            .padding(.top, 4)
                     }
                 }
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.top, 12)
 
-                VStack(alignment: .leading, spacing: 14) {
+                actions(resident)
+                    .padding(.horizontal, DS.screenPadding)
+                    .padding(.top, 16)
+
+                if !shared.isEmpty {
+                    SectionHeader("あなたとの共通点")
+                        .padding(.top, 24)
+                        .padding(.bottom, 8)
+                    FlowLayout(spacing: 6) {
+                        ForEach(shared) { AttributeChip(attribute: $0, highlighted: true) }
+                    }
+                    .padding(.horizontal, DS.screenPadding)
+                }
+
+                SectionHeader("タグ")
+                    .padding(.top, 24)
+                    .padding(.bottom, 8)
+                VStack(alignment: .leading, spacing: 16) {
                     ForEach(directory.categories) { category in
                         let tags = resident.attributes(in: category.key)
                         if !tags.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Label(category.label, systemImage: CategoryStyle.icon(category.key))
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(Theme.textSecondary)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(category.label)
+                                    .font(DSFont.caption)
+                                    .foregroundStyle(DS.textSecondary)
                                 FlowLayout(spacing: 6) {
                                     ForEach(tags) { AttributeChip(attribute: $0) }
                                 }
                             }
                         }
                     }
+                    if resident.attributes.isEmpty {
+                        Text("タグはまだありません").font(DSFont.caption).foregroundStyle(DS.textMuted)
+                    }
                 }
-                .cardStyle()
+                .padding(.horizontal, DS.screenPadding)
 
                 if !wishes.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionTitle("こんなことあったら誘って", icon: "hand.wave")
-                            .padding(.horizontal, 4)
-                        ForEach(wishes) { wish in
-                            WishCard(wish: wish, isMine: isMe, showsOwner: false) { inviting = wish }
-                        }
+                    SectionHeader("こんなことあったら誘って")
+                        .padding(.top, 24)
+                        .padding(.bottom, 4)
+                    ForEach(wishes) { wish in
+                        WishCard(wish: wish, isMine: isMe, showsOwner: false) { inviting = wish }
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    sectionTitle("空いている時間", icon: "calendar.badge.clock")
-                    FreeSlotWeekView(slots: freeSlots)
-                }
-                .cardStyle()
+                SectionHeader("空いている時間")
+                    .padding(.top, 24)
+                    .padding(.bottom, 12)
+                FreeSlotWeekView(slots: freeSlots)
+                    .padding(.horizontal, DS.screenPadding)
 
                 if !recommendations.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionTitle("おすすめの店", icon: "storefront")
-                            .padding(.horizontal, 4)
-                        ForEach(recommendations) { RecommendationCard(recommendation: $0) }
-                    }
+                    SectionHeader("おすすめの店")
+                        .padding(.top, 24)
+                        .padding(.bottom, 4)
+                    ForEach(recommendations) { RecommendationCard(recommendation: $0) }
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
+        .refreshable { await load() }
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                .foregroundStyle(DS.text)
+            Text(label)
+                .font(DSFont.caption)
+                .foregroundStyle(DS.textSecondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
-    private func coffeeChatButton(_ resident: Resident) -> some View {
-        if let pending = coffeeChat.pendingRequest(with: resident.id) {
-            Label(
-                pending.requesterId == resident.id ? "相手から申請が届いています（コヒチャタブ）" : "申請済み・返事待ち",
-                systemImage: "clock"
-            )
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.textSecondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        } else {
-            Button {
-                composing = true
-            } label: {
-                Label("コーヒーチャットに誘う", systemImage: "cup.and.saucer.fill")
+    private func actions(_ resident: Resident) -> some View {
+        if isMe {
+            NavigationLink { MyDirectoryProfileView() } label: {
+                Text("プロフィールを編集")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DS.text)
                     .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(DS.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .buttonStyle(PrimaryButtonStyle())
+            .buttonStyle(PressableStyle())
+        } else {
+            HStack(spacing: 8) {
+                if let pending = coffeeChat.pendingRequest(with: resident.id) {
+                    SecondaryButton(pending.requesterId == resident.id ? "申請が届いています" : "返事待ち",
+                                    systemImage: "clock", size: .regular) {}
+                        .disabled(true)
+                } else {
+                    PrimaryButton("コヒチャを申し込む", systemImage: "cup.and.saucer", size: .regular) {
+                        composing = true
+                    }
+                }
+                SecondaryButton("気になる", systemImage: liked ? "heart.fill" : "heart", size: .regular, active: liked) {
+                    Task { await sendLike() }
+                }
+                .disabled(liked)
+            }
         }
     }
 }
@@ -221,69 +250,55 @@ struct CoffeeChatComposeSheet: View {
     @State private var message = ""
     @State private var sending = false
 
-    private let presets = ["お茶しながらお話ししませんか？", "研究/仕事の話を聞かせてください！", "共通の趣味の話をしましょう"]
+    private let presets = ["お茶しながらお話ししませんか", "研究や仕事の話を聞かせてください", "共通の趣味の話をしましょう"]
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 12) {
-                    recipient.avatar(size: 44)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(recipient.displayName)さんに")
-                            .font(.system(size: 15, weight: .semibold))
-                        Text("1on1 のコーヒーチャットを申請します")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textSecondary)
+        VStack(spacing: 0) {
+            SheetHeader("コーヒーチャット", closeTitle: "キャンセル")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(spacing: 12) {
+                        recipient.avatar(size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(recipient.displayName)さんに")
+                                .font(DSFont.name)
+                                .foregroundStyle(DS.text)
+                            Text("1on1 のコーヒーチャットを申し込みます")
+                                .font(DSFont.caption)
+                                .foregroundStyle(DS.textSecondary)
+                        }
                     }
-                }
 
-                TextField("ひとことメッセージ（任意）", text: $message, axis: .vertical)
-                    .lineLimit(3...6)
-                    .font(.system(size: 14))
-                    .padding(12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    DSTextField(placeholder: "ひとこと（任意）", text: $message, axis: .vertical)
+                        .lineLimit(3...6)
 
-                FlowLayout(spacing: 6) {
-                    ForEach(presets, id: \.self) { preset in
-                        Button(preset) { message = preset }
-                            .font(.system(size: 12))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Theme.primaryLight.opacity(0.6), in: Capsule())
-                            .foregroundStyle(Theme.primary)
-                            .buttonStyle(.plain)
+                    FlowLayout(spacing: 8) {
+                        ForEach(presets, id: \.self) { preset in
+                            Button { message = preset } label: {
+                                TagChip(title: preset, selected: message == preset)
+                            }
+                            .buttonStyle(PressableStyle())
+                        }
                     }
-                }
 
-                Text("日程や場所は、承諾されたあと直接やり取りして決めてください。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textTertiary)
+                    Text("日程や場所は、承諾されたあと直接やり取りして決めてください")
+                        .font(DSFont.meta)
+                        .foregroundStyle(DS.textMuted)
 
-                Spacer()
-
-                Button {
-                    Task {
-                        sending = true
-                        if await onSend(message) { dismiss() }
-                        sending = false
+                    PrimaryButton(sending ? "送信中" : "申し込む", loading: sending) {
+                        Task {
+                            sending = true
+                            if await onSend(message) { dismiss() }
+                            sending = false
+                        }
                     }
-                } label: {
-                    Text(sending ? "送信中..." : "申請する")
-                        .frame(maxWidth: .infinity)
+                    .disabled(sending)
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(sending)
-            }
-            .padding(16)
-            .background(Theme.surface)
-            .navigationTitle("コーヒーチャット")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
+                .padding(DS.screenPadding)
             }
         }
+        .background(DS.background)
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }

@@ -12,11 +12,12 @@
   "triggers": { "crons": ["*/15 * * * *"] },
   "vars": {
     "ALLOWED_EMAIL_DOMAIN": "hlab.college",
-    // Google Cloud で作った iOS 用 OAuth クライアント ID に差し替えること（apps/ios の AppConfig.googleClientID と同じ値）。
-    // iOS は Google に直接ログインし、そのとき得た access token を POST /auth/google に送る。
+    // Google Cloud で作った OAuth クライアント ID（カンマ区切り）。iOS 用（apps/ios の AppConfig.googleClientID と同じ値）と
+    // Android 用（パッケージ名 college.hlab.collegeapp + 署名証明書の SHA-1 で作ったもの）を並べる。
+    // アプリは Google から得た access token を POST /auth/google に送り、サーバーは aud がこのどれかであることを確かめる。
     // GAS_WEBAPP_URL / GAS_POST_SECRET（共有カレンダーの読み書きを任せる GAS）はシークレットなので
     // ここには書かず `wrangler secret put` で設定する
-    "GOOGLE_CLIENT_IDS": "627516720362-2ukviegfp03vf5jbuiu4avob88g48r23.apps.googleusercontent.com",
+    "GOOGLE_CLIENT_IDS": "627516720362-2ukviegfp03vf5jbuiu4avob88g48r23.apps.googleusercontent.com,627516720362-32gf45a0l29g0uvi1dfjs0m07jmcu4td.apps.googleusercontent.com,627516720362-pbptlfa06pm4q8ve0ljnnjtr01cah422.apps.googleusercontent.com",
     "APNS_TEAM_ID": "YGG499QVBP",
     "APNS_TOPIC": "college.hlab.CollegeApp"
   },

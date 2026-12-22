@@ -1,5 +1,40 @@
 import SwiftUI
 
+extension Recommendation.Genre {
+    /// 線アイコン（DESIGN.md: アイコンは線。ドメインの icon は塗りなので外す）
+    var lineIcon: String { icon.replacingOccurrences(of: ".fill", with: "") }
+}
+
+/// 投稿欄の入口（Threads の「スレッドを開始」のような 1 行）
+struct ComposePrompt: View {
+    let placeholder: String
+    var systemImage = "plus.circle"
+    let action: () -> Void
+
+    @Environment(AuthStore.self) private var auth
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Avatar(name: auth.profile?.display_name ?? "", url: auth.profile?.avatar_url, size: 40)
+                Text(placeholder)
+                    .font(DSFont.body)
+                    .foregroundStyle(DS.textMuted)
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: systemImage)
+                    .font(.system(size: 22))
+                    .foregroundStyle(DS.text)
+            }
+            .padding(.horizontal, DS.screenPadding)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .overlay(alignment: .bottom) { Hairline() }
+    }
+}
+
 // MARK: - おすすめの店
 
 /// みんなのおすすめの店
@@ -10,36 +45,28 @@ struct RecommendationsListView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        genreChip(nil, label: "すべて", icon: "square.grid.2x2")
+                    HStack(spacing: 8) {
+                        genreChip(nil, label: "すべて", icon: nil)
                         ForEach(Recommendation.Genre.allCases) { genre in
-                            genreChip(genre, label: genre.label, icon: genre.icon)
+                            genreChip(genre, label: genre.label, icon: genre.lineIcon)
                         }
                     }
+                    .padding(.horizontal, DS.screenPadding)
+                    .padding(.vertical, 12)
                 }
 
-                Button {
-                    adding = true
-                } label: {
-                    Label("おすすめの店を教える", systemImage: "plus")
-                }
-                .buttonStyle(PrimaryButtonStyle())
+                ComposePrompt(placeholder: "おすすめの店を教える") { adding = true }
 
                 if store.all.isEmpty, !store.loading {
-                    Text("まだおすすめがありません")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
+                    EmptyState("fork.knife", "まだおすすめがありません")
                 }
 
                 ForEach(store.all) { recommendation in
                     RecommendationCard(recommendation: recommendation, showsPoster: true)
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .refreshable { await store.load() }
@@ -47,81 +74,84 @@ struct RecommendationsListView: View {
         .sheet(isPresented: $adding) { AddRecommendationSheet() }
     }
 
-    private func genreChip(_ genre: Recommendation.Genre?, label: String, icon: String) -> some View {
-        let selected = store.genre == genre
-        return Button {
+    private func genreChip(_ genre: Recommendation.Genre?, label: String, icon: String?) -> some View {
+        Button {
             store.genre = genre
             Task { await store.load() }
         } label: {
-            Label(label, systemImage: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(selected ? .white : Theme.textSecondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(selected ? Theme.primary : Theme.card, in: Capsule())
+            TagChip(title: label, selected: store.genre == genre, systemImage: icon)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
     }
 }
 
+/// おすすめの店の投稿。`showsPoster` が false（個人ページ・自分の編集画面）のときはアバターを出さずに中身だけ
 struct RecommendationCard: View {
     let recommendation: Recommendation
     var showsPoster = false
     var onDelete: (() -> Void)?
 
     var body: some View {
+        if showsPoster {
+            PostRow(name: recommendation.resident.displayName, avatarUrl: recommendation.resident.avatarUrl,
+                    meta: DateUtil.relativePast(recommendation.createdAt)) {
+                detail
+            }
+            .overlay(alignment: .topLeading) {
+                NavigationLink { ResidentDetailView(residentId: recommendation.resident.id) } label: {
+                    Color.clear.frame(width: 56, height: 56)
+                }
+                .buttonStyle(.plain)
+            }
+        } else {
+            detail
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) { Hairline().padding(.leading, DS.screenPadding) }
+        }
+    }
+
+    private var detail: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: recommendation.genre.icon)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.primary)
-                    .frame(width: 32, height: 32)
-                    .background(Theme.primaryLight.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(recommendation.name)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                    Text([recommendation.genre.label, recommendation.area].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(DSFont.name)
+                        .foregroundStyle(DS.text)
+                    HStack(spacing: 4) {
+                        Image(systemName: recommendation.genre.lineIcon)
+                        Text([recommendation.genre.label, recommendation.area].compactMap { $0 }.joined(separator: "・"))
+                    }
+                    .font(DSFont.caption)
+                    .foregroundStyle(DS.textSecondary)
                 }
                 Spacer()
                 if let onDelete {
                     Button(action: onDelete) {
                         Image(systemName: "trash")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.red)
+                            .font(.system(size: 17))
+                            .foregroundStyle(DS.textSecondary)
+                            .frame(width: 32, height: 32)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("削除")
                 }
             }
             if let comment = recommendation.comment {
                 Text(comment)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(DSFont.body)
+                    .foregroundStyle(DS.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let urlString = recommendation.url, let url = URL(string: urlString) {
                 Link(destination: url) {
-                    Label("リンクを開く", systemImage: "arrow.up.right.square")
-                        .font(.system(size: 12, weight: .semibold))
+                    Label("リンクを開く", systemImage: "arrow.up.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DS.text)
                 }
-            }
-            if showsPoster {
-                NavigationLink {
-                    ResidentDetailView(residentId: recommendation.resident.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        recommendation.resident.avatar(size: 20)
-                        Text("\(recommendation.resident.displayName)さんのおすすめ")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                }
-                .buttonStyle(.plain)
             }
         }
-        .cardStyle(padding: 14)
     }
 }
 
@@ -140,31 +170,38 @@ struct AddRecommendationSheet: View {
     @State private var url = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                TextField("店名", text: $name)
-                Picker("ジャンル", selection: $genre) {
-                    ForEach(Recommendation.Genre.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
-                }
-                TextField("エリア（例: 下北沢 南口）", text: $area)
-                TextField("おすすめポイント", text: $comment, axis: .vertical)
-                    .lineLimit(3...6)
-                TextField("URL（任意）", text: $url)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-            }
-            .navigationTitle("おすすめの店")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("追加") { Task { await submit() } }
+        VStack(spacing: 0) {
+            SheetHeader("おすすめの店", closeTitle: "キャンセル")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    FieldBlock(label: "店名") { DSTextField(placeholder: "店名", text: $name) }
+                    FieldBlock(label: "ジャンル") {
+                        FlowLayout(spacing: 8) {
+                            ForEach(Recommendation.Genre.allCases) { option in
+                                Button { genre = option } label: {
+                                    TagChip(title: option.label, selected: genre == option, systemImage: option.lineIcon)
+                                }
+                                .buttonStyle(PressableStyle())
+                            }
+                        }
+                    }
+                    FieldBlock(label: "エリア（任意）") { DSTextField(placeholder: "例: 下北沢 南口", text: $area) }
+                    FieldBlock(label: "おすすめポイント（任意）") {
+                        DSTextField(placeholder: "どこが好きか", text: $comment, axis: .vertical).lineLimit(3...6)
+                    }
+                    FieldBlock(label: "URL（任意）") {
+                        DSTextField(placeholder: "https://", text: $url)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                    }
+                    PrimaryButton("追加") { Task { await submit() } }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                .padding(DS.screenPadding)
             }
         }
+        .background(DS.background)
+        .presentationDragIndicator(.visible)
     }
 
     private func submit() async {
@@ -198,17 +235,42 @@ struct InviteWishesListView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ComposePrompt(placeholder: "〇〇あったら誘って、を出す") { adding = true }
+
                 if !store.receivedInvitations.isEmpty {
-                    receivedCard
+                    SectionHeader("あなたへの誘い") {
+                        Text("\(store.receivedInvitations.count)件").font(DSFont.meta).foregroundStyle(DS.textMuted)
+                    }
+                    .padding(.top, 16)
+                    .padding(.bottom, 4)
+                    ForEach(store.receivedInvitations) { invitation in
+                        NavigationLink {
+                            ResidentDetailView(residentId: invitation.inviter.id)
+                        } label: {
+                            PostRow(name: invitation.inviter.displayName, avatarUrl: invitation.inviter.avatarUrl,
+                                    meta: DateUtil.relativePast(invitation.createdAt), live: true) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("「\(invitation.wishTitle)」に誘っています")
+                                        .font(DSFont.caption)
+                                        .foregroundStyle(DS.textSecondary)
+                                    Text(invitation.message)
+                                        .font(DSFont.body)
+                                        .foregroundStyle(DS.text)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    SectionHeader("みんなの「誘って」")
+                        .padding(.top, 24)
+                        .padding(.bottom, 4)
                 }
 
-                Button {
-                    adding = true
-                } label: {
-                    Label("「〇〇あったら誘って」を出す", systemImage: "hand.wave.fill")
+                if store.wishes.isEmpty {
+                    EmptyState("hand.wave", "まだ誰も出していません")
                 }
-                .buttonStyle(PrimaryButtonStyle())
 
                 ForEach(store.wishes) { wish in
                     WishCard(wish: wish, isMine: wish.resident.id == auth.user?.id) {
@@ -216,7 +278,6 @@ struct InviteWishesListView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .refreshable { await store.load() }
@@ -224,39 +285,9 @@ struct InviteWishesListView: View {
         .sheet(isPresented: $adding) { AddInviteWishSheet() }
         .sheet(item: $inviting) { WishInviteSheet(wish: $0) }
     }
-
-    private var receivedCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("あなたへの誘い (\(store.receivedInvitations.count))")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.textTertiary)
-            ForEach(store.receivedInvitations) { invitation in
-                NavigationLink {
-                    ResidentDetailView(residentId: invitation.inviter.id)
-                } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        invitation.inviter.avatar(size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(invitation.inviter.displayName)さん ·「\(invitation.wishTitle)」")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Theme.textPrimary)
-                            Text(invitation.message)
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.textSecondary)
-                            Text(DateUtil.relativePast(invitation.createdAt))
-                                .font(.system(size: 10))
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .cardStyle()
-    }
 }
 
+/// 「誘って」の投稿。`showsOwner` が false（個人ページ）のときはアバターを出さない
 struct WishCard: View {
     let wish: InviteWish
     let isMine: Bool
@@ -264,42 +295,44 @@ struct WishCard: View {
     let onInvite: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            if showsOwner {
-                NavigationLink {
-                    ResidentDetailView(residentId: wish.resident.id)
-                } label: {
-                    wish.resident.avatar(size: 40)
+        if showsOwner {
+            PostRow(name: isMine ? "あなた" : wish.resident.displayName, avatarUrl: wish.resident.avatarUrl,
+                    meta: DateUtil.relativePast(wish.createdAt)) {
+                detail
+            }
+            .overlay(alignment: .topLeading) {
+                NavigationLink { ResidentDetailView(residentId: wish.resident.id) } label: {
+                    Color.clear.frame(width: 56, height: 56)
                 }
                 .buttonStyle(.plain)
             }
+        } else {
+            detail
+                .padding(.horizontal, DS.screenPadding)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) { Hairline().padding(.leading, DS.screenPadding) }
+        }
+    }
+
+    private var detail: some View {
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                if showsOwner {
-                    Text(isMine ? "あなた" : wish.resident.displayName)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.textTertiary)
-                }
                 Text(wish.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
+                    .font(DSFont.body)
+                    .foregroundStyle(DS.text)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let note = wish.note {
                     Text(note)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DS.textSecondary)
                 }
             }
             Spacer(minLength: 0)
             if !isMine {
-                Button("誘う", action: onInvite)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Theme.primary, in: Capsule())
-                    .buttonStyle(.plain)
+                PrimaryButton("誘う", size: .small, fullWidth: false, action: onInvite)
             }
         }
-        .cardStyle(padding: 14)
     }
 }
 
@@ -314,35 +347,25 @@ struct AddInviteWishSheet: View {
     private let presets = ["銭湯行くなら誘って", "飲みに行くなら誘って", "映画行くなら誘って", "ご飯作るなら誘って", "散歩するなら誘って"]
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("例: 銭湯行くなら誘って", text: $title)
-                    TextField("ひとこと（任意）例: 平日の夜ならOK", text: $note)
-                }
-                Section("よく使われる例") {
-                    FlowLayout(spacing: 6) {
+        VStack(spacing: 0) {
+            SheetHeader("誘ってほしいこと", closeTitle: "キャンセル")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    FieldBlock(label: "何に誘ってほしい？") {
+                        DSTextField(placeholder: "例: 銭湯行くなら誘って", text: $title)
+                    }
+                    FlowLayout(spacing: 8) {
                         ForEach(presets, id: \.self) { preset in
-                            Button(preset) { title = preset }
-                                .font(.system(size: 12))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Theme.primaryLight.opacity(0.6), in: Capsule())
-                                .foregroundStyle(Theme.primary)
-                                .buttonStyle(.plain)
+                            Button { title = preset } label: {
+                                TagChip(title: preset, selected: title == preset)
+                            }
+                            .buttonStyle(PressableStyle())
                         }
                     }
-                    .padding(.vertical, 4)
-                }
-            }
-            .navigationTitle("誘ってほしいこと")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("追加") {
+                    FieldBlock(label: "ひとこと（任意）") {
+                        DSTextField(placeholder: "例: 平日の夜なら行けます", text: $note)
+                    }
+                    PrimaryButton("追加") {
                         Task {
                             do {
                                 try await store.add(title: title.trimmingCharacters(in: .whitespaces), note: note)
@@ -355,9 +378,12 @@ struct AddInviteWishSheet: View {
                     }
                     .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                .padding(DS.screenPadding)
             }
         }
+        .background(DS.background)
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -372,25 +398,23 @@ struct WishInviteSheet: View {
     @State private var sending = false
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            SheetHeader("誘う", closeTitle: "キャンセル")
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 12) {
-                    wish.resident.avatar(size: 44)
+                    wish.resident.avatar(size: 40)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(wish.resident.displayName)さんを誘う")
-                            .font(.system(size: 15, weight: .semibold))
+                        Text("\(wish.resident.displayName)さん")
+                            .font(DSFont.name)
+                            .foregroundStyle(DS.text)
                         Text("「\(wish.title)」")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textSecondary)
+                            .font(DSFont.caption)
+                            .foregroundStyle(DS.textSecondary)
                     }
                 }
-                TextField("いつ・どこで・何をするか", text: $message, axis: .vertical)
+                DSTextField(placeholder: "いつ・どこで・何をするか", text: $message, axis: .vertical)
                     .lineLimit(3...6)
-                    .font(.system(size: 14))
-                    .padding(12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                Spacer()
-                Button {
+                PrimaryButton(sending ? "送信中" : "誘う", systemImage: "paperplane", loading: sending) {
                     Task {
                         sending = true
                         defer { sending = false }
@@ -402,22 +426,14 @@ struct WishInviteSheet: View {
                             toast.show(error.localizedDescription)
                         }
                     }
-                } label: {
-                    Text(sending ? "送信中..." : "誘う")
                 }
-                .buttonStyle(PrimaryButtonStyle())
                 .disabled(sending || message.trimmingCharacters(in: .whitespaces).isEmpty)
+                Spacer(minLength: 0)
             }
-            .padding(16)
-            .background(Theme.surface)
-            .navigationTitle("誘う")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") { dismiss() }
-                }
-            }
+            .padding(DS.screenPadding)
         }
+        .background(DS.background)
         .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }

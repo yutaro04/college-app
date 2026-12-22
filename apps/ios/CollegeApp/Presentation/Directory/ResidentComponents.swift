@@ -1,45 +1,14 @@
 import SwiftUI
 
-/// 顔写真がまだ無い居住者向けの、イニシャル入りの丸アイコン
+/// 居住者の丸いアバター（DESIGN.md の `Avatar`。写真がなければ一段上の面に頭文字）
 struct ResidentAvatar: View {
     let id: String
     let name: String
     var avatarUrl: String? = nil
     var size: CGFloat = 44
 
-    private static let palette: [Color] = [
-        Color(hex: "#CB1B3B")!, Color(hex: "#3B82F6")!, Color(hex: "#10B981")!,
-        Color(hex: "#F59E0B")!, Color(hex: "#8B5CF6")!, Color(hex: "#EC4899")!, Color(hex: "#0EA5E9")!,
-    ]
-
-    private var color: Color {
-        let hash = id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return Self.palette[hash % Self.palette.count]
-    }
-
     var body: some View {
-        Group {
-            if let avatarUrl, let url = URL(string: avatarUrl) {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    initials
-                }
-            } else {
-                initials
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-    }
-
-    private var initials: some View {
-        ZStack {
-            Circle().fill(color.opacity(0.15))
-            Text(String(name.prefix(1)))
-                .font(.system(size: size * 0.42, weight: .bold))
-                .foregroundStyle(color)
-        }
+        Avatar(name: name, url: avatarUrl, size: size)
     }
 }
 
@@ -58,23 +27,12 @@ extension Resident {
     }
 }
 
-/// 属性カテゴリごとの色とアイコン
+/// 属性カテゴリごとのアイコン（色は付けない。DESIGN.md: アイコンは文字の色）
 enum CategoryStyle {
-    static func color(_ key: String) -> Color {
-        switch key {
-        case "hobby": return Color(hex: "#F59E0B")!
-        case "interest": return Color(hex: "#8B5CF6")!
-        case "specialty": return Color(hex: "#3B82F6")!
-        case "university": return Color(hex: "#10B981")!
-        case "company": return Color(hex: "#64748B")!
-        default: return Theme.primary
-        }
-    }
-
     static func icon(_ key: String) -> String {
         switch key {
         case "hobby": return "heart"
-        case "interest": return "sparkles"
+        case "interest": return "eye"
         case "specialty": return "lightbulb"
         case "university": return "building.columns"
         case "company": return "briefcase"
@@ -83,27 +41,18 @@ enum CategoryStyle {
     }
 }
 
-/// 属性タグのチップ
+/// 属性タグのチップ（`TagChip`。共通のタグは文字（主）の塗りで目立たせる）
 struct AttributeChip: View {
     let attribute: ResidentAttribute
     var highlighted = false
     var removable = false
 
     var body: some View {
-        let color = CategoryStyle.color(attribute.categoryKey)
-        HStack(spacing: 4) {
-            Image(systemName: CategoryStyle.icon(attribute.categoryKey))
-                .font(.system(size: 9, weight: .semibold))
-            Text(attribute.value)
-                .font(.system(size: 12, weight: highlighted ? .bold : .medium))
-            if removable {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-            }
-        }
-        .foregroundStyle(highlighted ? .white : color)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(highlighted ? color : color.opacity(0.12), in: Capsule())
+        TagChip(
+            title: attribute.value,
+            selected: highlighted,
+            systemImage: CategoryStyle.icon(attribute.categoryKey),
+            removable: removable
+        )
     }
 }

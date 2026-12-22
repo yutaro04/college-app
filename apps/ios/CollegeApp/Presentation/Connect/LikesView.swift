@@ -50,112 +50,120 @@ struct LikesView: View {
 
     private var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if store.receivedCount > 0 {
-                    Label("\(store.receivedCount)人があなたを「気になる」しています。お互いに気になるとマッチします",
-                          systemImage: "heart.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.primary)
-                        .cardStyle(padding: 12)
+                    HStack(spacing: 8) {
+                        LiveDot()
+                        Text("\(store.receivedCount)人があなたを気になっています。お互いに気になるとマッチします")
+                            .font(DSFont.caption)
+                            .foregroundStyle(DS.text)
+                    }
+                    .padding(.horizontal, DS.screenPadding)
+                    .padding(.vertical, 12)
                 }
 
                 if let candidate = store.candidates.first {
                     card(candidate)
                         .id(candidate.id)
+                        .padding(.horizontal, DS.screenPadding)
+                        .padding(.top, 4)
                     actionButtons(candidate)
+                        .padding(.vertical, 16)
                 } else {
-                    VStack(spacing: 8) {
-                        Image(systemName: "checkmark.seal")
-                            .font(.system(size: 32))
-                            .foregroundStyle(Theme.textTertiary)
-                        Text("いまいる全員をチェックしました")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
+                    EmptyState("checkmark.seal", "いまいる全員をチェックしました")
                 }
 
                 if !store.matches.isEmpty {
-                    Text("マッチした人 (\(store.matches.count))")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
-                        .padding(.horizontal, 4)
-                    ForEach(store.matches) { match in
-                        matchRow(match)
+                    SectionHeader("マッチした人") {
+                        Text("\(store.matches.count)人").font(DSFont.meta).foregroundStyle(DS.textMuted)
                     }
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 16) {
+                        ForEach(store.matches) { match in
+                            matchTile(match)
+                        }
+                    }
+                    .padding(.horizontal, DS.screenPadding)
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .refreshable { await store.load() }
     }
 
-    // MARK: - カード
+    // MARK: - カード（写真が主役）
 
     private func card(_ candidate: ResidentMatch) -> some View {
         let resident = candidate.resident
         let shared = Set(candidate.sharedAttributes)
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                ResidentAvatar(id: resident.id, name: resident.displayName, avatarUrl: resident.avatarUrl, size: 72)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(resident.displayName)
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(Theme.textPrimary)
-                    if let affiliation = resident.affiliation {
-                        Text(affiliation)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                    if !shared.isEmpty {
-                        Text("共通点 \(shared.count)")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Theme.primary)
-                    }
-                }
-            }
-            if let bio = resident.bio {
-                Text(bio)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("どこが気になる？（タップで選ぶ・マッチしたら相手に伝わります）")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textTertiary)
-                FlowLayout(spacing: 6) {
-                    ForEach(resident.attributes) { attribute in
-                        Button {
-                            topic = topic == attribute.value ? nil : attribute.value
-                        } label: {
-                            AttributeChip(attribute: attribute, highlighted: topic == attribute.value)
-                                .overlay(alignment: .topTrailing) {
-                                    if shared.contains(attribute) && topic != attribute.value {
-                                        Circle().fill(Theme.primary).frame(width: 6, height: 6).offset(x: 2, y: -2)
-                                    }
-                                }
+        return VStack(alignment: .leading, spacing: 0) {
+            PhotoTile(name: resident.displayName, url: resident.avatarUrl)
+                .aspectRatio(4 / 5, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(resident.displayName)
+                            .font(.system(size: 28, weight: .semibold))
+                        if let affiliation = resident.affiliation {
+                            Text(affiliation).font(DSFont.body)
                         }
-                        .buttonStyle(.plain)
+                        if !shared.isEmpty {
+                            Text("共通 \(shared.count)").font(DSFont.meta)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // 写真の上の文字を読ませるための黒い下地（DESIGN.md で唯一許すグラデーション）
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+                }
+                .overlay(alignment: .topTrailing) {
+                    if abs(drag.width) > 40 {
+                        Text(drag.width > 0 ? "気になる" : "スキップ")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(drag.width > 0 ? DS.accent : Color.black.opacity(0.6),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .padding(16)
+                    }
+                }
+
+            VStack(alignment: .leading, spacing: 12) {
+                if let bio = resident.bio {
+                    Text(bio)
+                        .font(DSFont.body)
+                        .foregroundStyle(DS.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("どこが気になる？ 選ぶとマッチしたときに相手に伝わります")
+                        .font(DSFont.meta)
+                        .foregroundStyle(DS.textMuted)
+                    FlowLayout(spacing: 6) {
+                        ForEach(resident.attributes) { attribute in
+                            Button {
+                                topic = topic == attribute.value ? nil : attribute.value
+                            } label: {
+                                AttributeChip(attribute: attribute, highlighted: topic == attribute.value)
+                                    .overlay(alignment: .topTrailing) {
+                                        if shared.contains(attribute) && topic != attribute.value {
+                                            LiveDot(size: 6).offset(x: 2, y: -2)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
+            .padding(16)
         }
-        .cardStyle(padding: 18)
-        .overlay(alignment: .topTrailing) {
-            if abs(drag.width) > 40 {
-                Text(drag.width > 0 ? "気になる" : "スキップ")
-                    .font(.system(size: 14, weight: .heavy))
-                    .foregroundStyle(drag.width > 0 ? Theme.primary : Theme.textTertiary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(drag.width > 0 ? Theme.primary : Theme.textTertiary, lineWidth: 2))
-                    .rotationEffect(.degrees(-12))
-                    .padding(16)
-            }
-        }
+        .background(DS.background)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(DS.hairline, lineWidth: 1))
         .offset(x: drag.width, y: drag.height * 0.2)
         .rotationEffect(.degrees(Double(drag.width) / 25))
         .gesture(
@@ -167,7 +175,7 @@ struct LikesView: View {
                     } else if value.translation.width < -120 {
                         decide(candidate, like: false)
                     } else {
-                        withAnimation(.spring) { drag = .zero }
+                        withAnimation(.easeOut(duration: 0.25)) { drag = .zero }
                     }
                 }
         )
@@ -176,23 +184,23 @@ struct LikesView: View {
     private func actionButtons(_ candidate: ResidentMatch) -> some View {
         HStack(spacing: 40) {
             Spacer()
-            circleButton("xmark", color: Theme.textTertiary) { decide(candidate, like: false) }
-            circleButton("heart.fill", color: Theme.primary) { decide(candidate, like: true) }
+            circleButton("xmark", label: "スキップ", filled: false) { decide(candidate, like: false) }
+            circleButton("heart.fill", label: "気になる", filled: true) { decide(candidate, like: true) }
             Spacer()
         }
         .disabled(working)
     }
 
-    private func circleButton(_ icon: String, color: Color, action: @escaping () -> Void) -> some View {
+    private func circleButton(_ icon: String, label: String, filled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(color)
+                .font(.system(size: 24))
+                .foregroundStyle(filled ? .white : DS.text)
                 .frame(width: 64, height: 64)
-                .background(Theme.card, in: Circle())
-                .shadow(color: Theme.cardShadow, radius: 4, y: 2)
+                .background(filled ? DS.accent : DS.raised, in: Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(label)
     }
 
     private func decide(_ candidate: ResidentMatch, like: Bool) {
@@ -217,48 +225,34 @@ struct LikesView: View {
         }
     }
 
-    // MARK: - マッチ
+    // MARK: - マッチ（顔の格子）
 
-    private func matchRow(_ match: LikeMatch) -> some View {
-        HStack(spacing: 12) {
+    private func matchTile(_ match: LikeMatch) -> some View {
+        VStack(spacing: 6) {
             NavigationLink {
                 ResidentDetailView(residentId: match.resident.id)
             } label: {
-                HStack(spacing: 12) {
-                    match.resident.avatar(size: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(match.resident.displayName)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Theme.textPrimary)
-                        if let theirs = match.theirTopic {
-                            Text("あなたの「\(theirs)」が気になっています")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.primary)
-                        }
-                        if let mine = match.myTopic {
-                            Text("あなたは「\(mine)」が気になった")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.textTertiary)
-                        }
+                VStack(spacing: 6) {
+                    match.resident.avatar(size: 80)
+                    Text(match.resident.displayName)
+                        .font(DSFont.name)
+                        .foregroundStyle(DS.text)
+                        .lineLimit(1)
+                    if let theirs = match.theirTopic {
+                        Text("「\(theirs)」が気になる")
+                            .font(DSFont.meta)
+                            .foregroundStyle(DS.textSecondary)
+                            .lineLimit(1)
                     }
                 }
             }
-            .buttonStyle(.plain)
-            Spacer()
+            .buttonStyle(PressableStyle())
             if coffeeChat.pendingRequest(with: match.resident.id) == nil {
-                Button {
+                SecondaryButton("コヒチャ", systemImage: "cup.and.saucer", size: .small) {
                     composingTo = match.resident
-                } label: {
-                    Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.primary, in: Circle())
                 }
-                .buttonStyle(.plain)
             }
         }
-        .cardStyle(padding: 12)
     }
 }
 
@@ -269,26 +263,30 @@ private struct MatchedSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 18) {
-            Text("マッチしました！")
-                .font(.system(size: 26, weight: .heavy))
-                .foregroundStyle(Theme.primary)
+        VStack(spacing: 16) {
             match.resident.avatar(size: 96)
+                .padding(4)
+                .overlay(Circle().stroke(DS.accent, lineWidth: 2))
+            Text("マッチしました")
+                .font(DSFont.screenTitle)
+                .foregroundStyle(DS.text)
             Text("\(match.resident.displayName)さんも、あなたのことが気になっています")
-                .font(.system(size: 15, weight: .semibold))
+                .font(DSFont.body)
+                .foregroundStyle(DS.textSecondary)
                 .multilineTextAlignment(.center)
             if let theirs = match.theirTopic {
-                Text("気になっているところ:「\(theirs)」")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.textSecondary)
+                Text("気になっているところ「\(theirs)」")
+                    .font(DSFont.caption)
+                    .foregroundStyle(DS.textSecondary)
             }
-            Button("コーヒーチャットに誘う", action: onInvite)
-                .buttonStyle(PrimaryButtonStyle())
+            PrimaryButton("コーヒーチャットに誘う", systemImage: "cup.and.saucer", action: onInvite)
+                .padding(.top, 8)
             Button("あとで") { dismiss() }
-                .font(.system(size: 14))
-                .foregroundStyle(Theme.textSecondary)
+                .font(DSFont.body)
+                .foregroundStyle(DS.textSecondary)
         }
         .padding(24)
         .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }

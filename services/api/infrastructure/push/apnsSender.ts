@@ -27,6 +27,8 @@ export class ApnsSender implements PushSender {
   constructor(private readonly config: ApnsConfig) {}
 
   async send(token: DeviceToken, message: PushMessage): Promise<PushResult> {
+    // FCM の宛先は PlatformPushSender が FcmSender に回すので、ここには来ない
+    if (token.environment === 'fcm') return 'error'
     const host = this.config.host ?? HOSTS[token.environment]
     const res = await fetch(`${host}/3/device/${token.token}`, {
       method: 'POST',

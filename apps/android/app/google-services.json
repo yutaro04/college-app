@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "749733611432",
+    "project_id": "college-app-78796",
+    "storage_bucket": "college-app-78796.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:749733611432:android:7bcd1d32fd0a61e8dbbf9d",
+        "android_client_info": {
+          "package_name": "college.hlab.collegeapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCtD3_v44cR1OfHgaD7PEw6YOKJl7A0nLw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
